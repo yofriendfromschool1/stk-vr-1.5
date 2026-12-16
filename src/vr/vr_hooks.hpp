@@ -1,0 +1,43 @@
+//  SuperTuxKart - a fun racing game with go-kart
+//  Copyright (C) 2026 SuperTuxKart-Team
+//
+//  This program is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU General Public License
+//  as published by the Free Software Foundation; either version 3
+//  of the License, or (at your option) any later version.
+//
+//  This program is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details.
+
+#ifndef HEADER_VR_HOOKS_HPP
+#define HEADER_VR_HOOKS_HPP
+
+/** The only header the rest of STK needs to include. Every function is a
+ *  no-op when STK is built without -DUSE_OPENXR=ON, so call sites need no
+ *  #ifdef. Everything here is client side and visual only. */
+namespace VR
+{
+#ifdef ENABLE_OPENXR
+/** Bring up OpenXR (needs the GL context). `force` = --vr was given.
+ *  Returns false when running flat (no runtime/headset/disabled). */
+bool init(bool force);
+void shutdown();
+/** True when an OpenXR session exists. */
+bool isActive();
+/** Once per IrrDriver::update, before anything is simulated/rendered. */
+void beginFrame();
+/** Once per IrrDriver::update, right before the window buffer swap. Copies
+ *  the 2D GUI into the headset and submits the frame. */
+void endFrame(bool gui_visible);
+#else
+inline bool init(bool) { return false; }
+inline void shutdown() {}
+inline bool isActive() { return false; }
+inline void beginFrame() {}
+inline void endFrame(bool) {}
+#endif
+}   // namespace VR
+
+#endif

@@ -22,6 +22,7 @@ if(WIN32)
 endif()
 
 option(SERVER_ONLY "Create a server only (i.e. no graphics or sound)" OFF)
+option(USE_OPENXR "Build the OpenXR VR module (src/vr). Falls back to flat screen when no runtime/headset is present." OFF)
 option(CHECK_ASSETS "Check if assets are installed in ../stk-assets" ON)
 option(USE_SYSTEM_ANGELSCRIPT "Use system angelscript instead of built-in angelscript. If you enable this option, make sure to use a compatible version." OFF)
 option(USE_SYSTEM_ENET "Use system ENet instead of the built-in version, when available." ON)
@@ -555,6 +556,18 @@ else()
     include_directories(${CURL_INCLUDE_DIRS})
 endif()
 
+# VR (OpenXR) module: src/vr is only compiled when USE_OPENXR is ON.
+if(USE_OPENXR AND NOT SERVER_ONLY)
+    include(cmake/OpenXR.cmake)
+    add_definitions(-DENABLE_OPENXR)
+    if(NOT ANDROID)
+        list(FILTER STK_SOURCES EXCLUDE REGEX "^src/vr/vr_platform_android\\.cpp$")
+    endif()
+else()
+    list(FILTER STK_SOURCES EXCLUDE REGEX "^src/vr/")
+    list(FILTER STK_HEADERS EXCLUDE REGEX "^src/vr/")
+endif()
+
 # Generate source groups useful for MSVC project explorer
 include(cmake/SourceGroupFunctions.cmake)
 source_group_hierarchy(STK_SOURCES STK_HEADERS)
@@ -661,6 +674,19 @@ int main() {
 " NO_LIBATOMIC_NEEDED)
 if (NOT NO_LIBATOMIC_NEEDED)
     target_link_libraries(supertuxkart atomic)
+endif()
+
+if(USE_OPENXR AND NOT SERVER_ONLY)
+    target_link_libraries(supertuxkart OpenXR::openxr_loader)
+    if(WIN32)
+        target_link_libraries(supertuxkart opengl32)
+    elseif(UNIX AND NOT APPLE AND NOT ANDROID)
+        # PCVR on Linux binds the XR session to SDL2's GLX context
+        find_package(X11 REQUIRED)
+        find_package(OpenGL REQUIRED)
+        target_include_directories(supertuxkart PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(supertuxkart ${X11_LIBRARIES} ${OPENGL_LIBRARIES})
+    endif()
 endif()
 
 # OpenSSL or MbedTLS

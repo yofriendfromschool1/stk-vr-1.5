@@ -291,6 +291,7 @@ extern "C" {
 #include "utils/stk_process.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "vr/vr_hooks.hpp"
 #include "io/rich_presence.hpp"
 
 #include <IrrlichtDevice.h>
@@ -678,6 +679,9 @@ void cmdLineHelp()
     "                          stdout.log.\n"
     "  -h,  --help             Show this help.\n"
     "       --help-debug       Show help for debugging options.\n"
+    "       --vr               Run in a VR headset through OpenXR (builds with\n"
+    "                          USE_OPENXR), falls back to the flat screen.\n"
+    "       --no-vr            Never start OpenXR, even if enabled in the config.\n"
     "       --log=N            Set the verbosity to a value between\n"
     "                          0 (Debug) and 5 (Only Fatal messages)\n"
     "       --logbuffer=N      Buffers up to N lines log lines before writing.\n"
@@ -2308,6 +2312,11 @@ int main(int argc, char *argv[])
         story_mode_timer = new StoryModeTimer();
         initRest();
 
+        // VR: needs the GL context created by initRest(). Falls back to the
+        // normal flat-screen game if there is no runtime or headset.
+        if (!GUIEngine::isNoGraphics() && !CommandLine::has("--no-vr"))
+            VR::init(CommandLine::has("--vr"));
+
 #ifdef ENABLE_WIIUSE
         wiimote_manager = new WiimoteManager();
 #endif
@@ -2835,6 +2844,7 @@ static void cleanUserConfig()
         delete user_config;
     }
 
+    VR::shutdown();   // needs the GL context, so before irr_driver goes away
     if(irr_driver)              delete irr_driver;
 }   // cleanUserConfig
 

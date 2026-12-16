@@ -1,0 +1,629 @@
+//  SuperTuxKart - a fun racing game with go-kart
+//  Copyright (C) 2026 SuperTuxKart-Team
+//
+//  This program is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU General Public License
+//  as published by the Free Software Foundation; either version 3
+//  of the License, or (at your option) any later version.
+//
+//  This program is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details.
+
+#ifdef ENABLE_OPENXR
+
+#include "vr/vr_manager.hpp"
+
+#include "config/user_config.hpp"
+#include "graphics/gl_headers.hpp"
+#include "utils/log.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace VR
+{
+VRManager* VRManager::s_instance = NULL;
+
+static const float PI_F = 3.14159265358979f;
+
+#define XR_CHECK(call) check_xr((call), #call)
+static bool check_xr(XrResult r, const char* what)
+{
+    if (XR_SUCCEEDED(r))
+        return true;
+    Log::warn("VR", "%s failed (XrResult %d)", what, (int)r);
+    return false;
+}   // check_xr
+
+// ----------------------------------------------------------------------------
+Pose Pose::fromXr(const XrPosef& p)
+{
+    // Rotate the basis vectors by the quaternion in OpenXR's right handed
+    // space, then mirror Z to land in STK's left handed space.
+    const float x = p.orientation.x, y = p.orientation.y,
+                z = p.orientation.z, w = p.orientation.w;
+    auto rot = [&](float vx, float vy, float vz) -> irr::core::vector3df
+    {
+        // v' = v + 2w(q x v) + 2 q x (q x v)
+        float tx = 2.0f * (y * vz - z * vy);
+        float ty = 2.0f * (z * vx - x * vz);
+        float tz = 2.0f * (x * vy - y * vx);
+        float rx = vx + w * tx + (y * tz - z * ty);
+        float ry = vy + w * ty + (z * tx - x * tz);
+        float rz = vz + w * tz + (x * ty - y * tx);
+        return irr::core::vector3df(rx, ry, -rz);
+    };
+    Pose out;
+    out.pos = irr::core::vector3df(p.position.x, p.position.y, -p.position.z);
+    out.right = rot(1, 0, 0);
+    out.up = rot(0, 1, 0);
+    out.fwd = rot(0, 0, -1);
+    return out;
+}   // fromXr
+
+// ----------------------------------------------------------------------------
+VRManager::VRManager()
+{
+    memset(&m_ui_pose, 0, sizeof(m_ui_pose));
+    m_ui_pose.orientation.w = 1.0f;
+    m_hud_pose = m_ui_pose;
+}   // VRManager
+
+// ----------------------------------------------------------------------------
+VRManager::~VRManager()
+{
+    for (int i = 0; i < NUM_EYES; i++)
+        destroySwapchain(m_eye[i]);
+    destroySwapchain(m_ui);
+    destroySwapchain(m_hud);
+    if (m_view_space) xrDestroySpace(m_view_space);
+    if (m_local_space) xrDestroySpace(m_local_space);
+    if (m_session) xrDestroySession(m_session);
+    if (m_instance) xrDestroyInstance(m_instance);
+}   // ~VRManager
+
+// ----------------------------------------------------------------------------
+bool VRManager::create()
+{
+    if (s_instance)
+        return true;
+    VRManager* mgr = new VRManager();
+    if (!mgr->initInstance() || !mgr->initSession())
+    {
+        delete mgr;
+        Log::warn("VR", "OpenXR is not available, running on the flat screen");
+        return false;
+    }
+    s_instance = mgr;
+    Log::info("VR", "OpenXR session created (runtime: %s)",
+              mgr->m_runtime_name.c_str());
+    return true;
+}   // create
+
+// ----------------------------------------------------------------------------
+void VRManager::destroy()
+{
+    delete s_instance;
+    s_instance = NULL;
+}   // destroy
+
+// ----------------------------------------------------------------------------
+bool VRManager::initInstance()
+{
+    m_platform = Platform::create();
+    if (!m_platform->initLoader())
+        return false;
+
+    std::vector<const char*> exts = m_platform->getRequiredExtensions();
+
+    // Make sure the runtime supports what we need before asking for it.
+    uint32_t count = 0;
+    if (!XR_CHECK(xrEnumerateInstanceExtensionProperties(NULL, 0, &count, NULL)))
+        return false;
+    std::vector<XrExtensionProperties> props(count,
+        { XR_TYPE_EXTENSION_PROPERTIES });
+    xrEnumerateInstanceExtensionProperties(NULL, count, &count, props.data());
+    for (const char* wanted : exts)
+    {
+        bool found = false;
+        for (auto& p : props)
+            found |= strcmp(p.extensionName, wanted) == 0;
+        if (!found)
+        {
+            Log::warn("VR", "Runtime lacks extension %s", wanted);
+            return false;
+        }
+    }
+
+    XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
+    info.next = m_platform->createInstanceNextChain();
+    strncpy(info.applicationInfo.applicationName, "SuperTuxKart",
+            XR_MAX_APPLICATION_NAME_SIZE - 1);
+    info.applicationInfo.applicationVersion = 15;
+    strncpy(info.applicationInfo.engineName, "STK-Antarctica",
+            XR_MAX_ENGINE_NAME_SIZE - 1);
+    info.applicationInfo.engineVersion = 15;
+    info.applicationInfo.apiVersion = XR_API_VERSION_1_0;
+    info.enabledExtensionCount = (uint32_t)exts.size();
+    info.enabledExtensionNames = exts.data();
+    if (!XR_CHECK(xrCreateInstance(&info, &m_instance)))
+        return false;
+
+    XrInstanceProperties ip = { XR_TYPE_INSTANCE_PROPERTIES };
+    if (XR_SUCCEEDED(xrGetInstanceProperties(m_instance, &ip)))
+        m_runtime_name = ip.runtimeName;
+
+    XrSystemGetInfo sys = { XR_TYPE_SYSTEM_GET_INFO };
+    sys.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+    if (!XR_CHECK(xrGetSystem(m_instance, &sys, &m_system)))
+        return false;   // typically: no headset connected
+    return m_platform->checkGraphicsRequirements(m_instance, m_system);
+}   // initInstance
+
+// ----------------------------------------------------------------------------
+bool VRManager::initSession()
+{
+    uint32_t vcount = 0;
+    if (!XR_CHECK(xrEnumerateViewConfigurations(m_instance, m_system, 0,
+                                                &vcount, NULL)))
+        return false;
+    uint32_t n = 0;
+    xrEnumerateViewConfigurationViews(m_instance, m_system,
+        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 0, &n, NULL);
+    if (n != NUM_EYES)
+        return false;
+    std::vector<XrViewConfigurationView> views(n,
+        { XR_TYPE_VIEW_CONFIGURATION_VIEW });
+    xrEnumerateViewConfigurationViews(m_instance, m_system,
+        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, n, &n, views.data());
+
+    const void* binding = m_platform->getGraphicsBinding();
+    if (!binding)
+        return false;
+    XrSessionCreateInfo sci = { XR_TYPE_SESSION_CREATE_INFO };
+    sci.next = binding;
+    sci.systemId = m_system;
+    if (!XR_CHECK(xrCreateSession(m_instance, &sci, &m_session)))
+        return false;
+
+    XrReferenceSpaceCreateInfo rs = { XR_TYPE_REFERENCE_SPACE_CREATE_INFO };
+    rs.poseInReferenceSpace.orientation.w = 1.0f;
+    rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+    if (!XR_CHECK(xrCreateReferenceSpace(m_session, &rs, &m_local_space)))
+        return false;
+    rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    if (!XR_CHECK(xrCreateReferenceSpace(m_session, &rs, &m_view_space)))
+        return false;
+
+    uint32_t fcount = 0;
+    xrEnumerateSwapchainFormats(m_session, 0, &fcount, NULL);
+    std::vector<int64_t> formats(fcount);
+    xrEnumerateSwapchainFormats(m_session, fcount, &fcount, formats.data());
+    if (!m_platform->selectSwapchainFormat(formats, m_swapchain_format))
+    {
+        Log::warn("VR", "No usable swapchain format");
+        return false;
+    }
+
+    // Resolution: runtime recommendation. Standalone gets a lower default so
+    // frame times stay inside the mobile budget.
+#ifdef ANDROID
+    const float scale = 0.85f;
+#else
+    const float scale = 1.0f;
+#endif
+    for (int i = 0; i < NUM_EYES; i++)
+    {
+        uint32_t w = (uint32_t)(views[i].recommendedImageRectWidth * scale);
+        uint32_t h = (uint32_t)(views[i].recommendedImageRectHeight * scale);
+        w &= ~1u;
+        h &= ~1u;
+        if (!createSwapchain(m_eye[i], w, h, true, "eye"))
+            return false;
+    }
+    return true;
+}   // initSession
+
+// ----------------------------------------------------------------------------
+bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
+                                bool with_depth, const char* name)
+{
+    XrSwapchainCreateInfo ci = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
+    ci.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
+                    XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+    ci.format = m_swapchain_format;
+    ci.sampleCount = 1;
+    ci.width = w;
+    ci.height = h;
+    ci.faceCount = 1;
+    ci.arraySize = 1;
+    ci.mipCount = 1;
+    if (!XR_CHECK(xrCreateSwapchain(m_session, &ci, &sc.handle)))
+        return false;
+    sc.width = w;
+    sc.height = h;
+    sc.images = m_platform->enumerateImages(sc.handle);
+
+    if (with_depth)
+    {
+        glGenRenderbuffers(1, &sc.depth_rb);
+        glBindRenderbuffer(GL_RENDERBUFFER, sc.depth_rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    }
+    for (uint32_t tex : sc.images)
+    {
+        GLuint fbo = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, tex, 0);
+        if (with_depth)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,
+                GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sc.depth_rb);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            Log::warn("VR", "Incomplete %s swapchain framebuffer", name);
+        sc.fbos.push_back(fbo);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    Log::info("VR", "Created %s swapchain %ux%u (%u images)", name, w, h,
+              (unsigned)sc.images.size());
+    return true;
+}   // createSwapchain
+
+// ----------------------------------------------------------------------------
+void VRManager::destroySwapchain(Swapchain& sc)
+{
+    if (!sc.fbos.empty())
+        glDeleteFramebuffers((GLsizei)sc.fbos.size(), sc.fbos.data());
+    if (sc.depth_rb)
+        glDeleteRenderbuffers(1, &sc.depth_rb);
+    if (sc.handle)
+        xrDestroySwapchain(sc.handle);
+    sc = Swapchain();
+}   // destroySwapchain
+
+// ----------------------------------------------------------------------------
+bool VRManager::acquire(Swapchain& sc, unsigned& fbo_out)
+{
+    if (!sc.handle || sc.is_acquired)
+        return false;
+    XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+    if (!XR_CHECK(xrAcquireSwapchainImage(sc.handle, &ai, &sc.acquired)))
+        return false;
+    XrSwapchainImageWaitInfo wi = { XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO };
+    wi.timeout = XR_INFINITE_DURATION;
+    if (!XR_CHECK(xrWaitSwapchainImage(sc.handle, &wi)))
+        return false;
+    sc.is_acquired = true;
+    fbo_out = sc.fbos[sc.acquired];
+    return true;
+}   // acquire
+
+// ----------------------------------------------------------------------------
+void VRManager::release(Swapchain& sc)
+{
+    if (!sc.is_acquired)
+        return;
+    glFlush();
+    XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+    XR_CHECK(xrReleaseSwapchainImage(sc.handle, &ri));
+    sc.is_acquired = false;
+}   // release
+
+// ----------------------------------------------------------------------------
+bool VRManager::acquireEye(int eye, unsigned& fbo)
+{
+    return acquire(m_eye[eye], fbo);
+}   // acquireEye
+
+void VRManager::releaseEye(int eye) { release(m_eye[eye]); }
+
+// ----------------------------------------------------------------------------
+void VRManager::handleStateChange(const XrEventDataSessionStateChanged& e)
+{
+    m_state = e.state;
+    switch (e.state)
+    {
+    case XR_SESSION_STATE_READY:
+    {
+        XrSessionBeginInfo bi = { XR_TYPE_SESSION_BEGIN_INFO };
+        bi.primaryViewConfigurationType =
+            XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        if (XR_CHECK(xrBeginSession(m_session, &bi)))
+        {
+            m_session_running = true;
+            m_recenter_pending = true;
+            m_ui_placed = false;
+        }
+        break;
+    }
+    case XR_SESSION_STATE_STOPPING:
+        xrEndSession(m_session);
+        m_session_running = false;
+        break;
+    case XR_SESSION_STATE_EXITING:
+    case XR_SESSION_STATE_LOSS_PENDING:
+        m_session_running = false;
+        m_exit_requested = true;
+        break;
+    default:
+        break;
+    }
+}   // handleStateChange
+
+// ----------------------------------------------------------------------------
+void VRManager::pollEvents()
+{
+    XrEventDataBuffer ev = { XR_TYPE_EVENT_DATA_BUFFER };
+    while (xrPollEvent(m_instance, &ev) == XR_SUCCESS)
+    {
+        if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
+            handleStateChange(
+                *(const XrEventDataSessionStateChanged*)&ev);
+        else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
+            m_exit_requested = true;
+        ev = { XR_TYPE_EVENT_DATA_BUFFER };
+    }
+}   // pollEvents
+
+// ----------------------------------------------------------------------------
+bool VRManager::beginFrame()
+{
+    m_frame_begun = false;
+    m_views_valid = false;
+    m_head_valid = false;
+    m_eyes_rendered = false;
+    m_ui_ready = false;
+    m_hud_ready = false;
+    if (!m_session_running)
+        return false;
+
+    XrFrameWaitInfo wi = { XR_TYPE_FRAME_WAIT_INFO };
+    m_frame_state = { XR_TYPE_FRAME_STATE };
+    if (!XR_CHECK(xrWaitFrame(m_session, &wi, &m_frame_state)))
+        return false;
+    XrFrameBeginInfo bi = { XR_TYPE_FRAME_BEGIN_INFO };
+    if (!XR_CHECK(xrBeginFrame(m_session, &bi)))
+        return false;
+    m_frame_begun = true;
+    m_frame_counter++;
+
+    XrViewLocateInfo li = { XR_TYPE_VIEW_LOCATE_INFO };
+    li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime = m_frame_state.predictedDisplayTime;
+    li.space = m_local_space;
+    XrViewState vs = { XR_TYPE_VIEW_STATE };
+    XrView views[NUM_EYES] = { { XR_TYPE_VIEW }, { XR_TYPE_VIEW } };
+    uint32_t out = 0;
+    if (XR_SUCCEEDED(xrLocateViews(m_session, &li, &vs, NUM_EYES, &out, views))
+        && (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) &&
+        (vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT))
+    {
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            m_views[i].xr_pose = views[i].pose;
+            m_views[i].xr_fov = views[i].fov;
+            m_views[i].pose = Pose::fromXr(views[i].pose);
+        }
+        m_views_valid = true;
+        // Head = midpoint of the eyes, orientation of the left eye.
+        m_head = m_views[0].pose;
+        m_head.pos = (m_views[0].pose.pos + m_views[1].pose.pos) * 0.5f;
+        m_head_valid = true;
+    }
+
+    if (m_head_valid && m_recenter_pending)
+    {
+        m_recenter_pos = m_head.pos;
+        m_recenter_yaw = atan2f(m_head.fwd.X, m_head.fwd.Z);
+        m_recenter_pending = false;
+        m_ui_placed = false;
+    }
+    return m_frame_state.shouldRender != XR_FALSE;
+}   // beginFrame
+
+// ----------------------------------------------------------------------------
+irr::core::matrix4 VRManager::getProjection(int eye, float zn, float zf) const
+{
+    const XrFovf& f = m_views[eye].xr_fov;
+    const float tL = tanf(f.angleLeft), tR = tanf(f.angleRight);
+    const float tU = tanf(f.angleUp), tD = tanf(f.angleDown);
+    irr::core::matrix4 m;
+    float* M = m.pointer();
+    for (int i = 0; i < 16; i++) M[i] = 0.0f;
+    M[0] = 2.0f / (tR - tL);
+    M[5] = 2.0f / (tU - tD);
+    M[8] = -(tR + tL) / (tR - tL);
+    M[9] = -(tU + tD) / (tU - tD);
+    M[10] = zf / (zf - zn);
+    M[11] = 1.0f;
+    M[14] = -zn * zf / (zf - zn);
+    return m;
+}   // getProjection
+
+// ----------------------------------------------------------------------------
+Pose VRManager::toSeatSpace(const Pose& t) const
+{
+    const float c = cosf(m_recenter_yaw), s = sinf(m_recenter_yaw);
+    auto rot = [&](const irr::core::vector3df& v)
+    {
+        // Rotate about Y by -yaw (see class comment).
+        return irr::core::vector3df(v.X * c - v.Z * s, v.Y,
+                                    v.X * s + v.Z * c);
+    };
+    Pose o;
+    o.pos = rot(t.pos - m_recenter_pos);
+    o.right = rot(t.right);
+    o.up = rot(t.up);
+    o.fwd = rot(t.fwd);
+    return o;
+}   // toSeatSpace
+
+Pose VRManager::getSeatRelativeEye(int eye) const
+{ return toSeatSpace(m_views[eye].pose); }
+
+Pose VRManager::getSeatRelativeHead() const { return toSeatSpace(m_head); }
+
+// ----------------------------------------------------------------------------
+XrPosef VRManager::quadPoseInFront(const Pose& head, float dist, float dy)
+{
+    // Flatten the head direction, place the quad `dist` ahead of it, facing
+    // the viewer. Back in OpenXR space: z flipped.
+    irr::core::vector3df d(head.fwd.X, 0, head.fwd.Z);
+    if (d.getLengthSQ() < 1e-4f)
+        d = irr::core::vector3df(0, 0, 1);
+    d.normalize();
+    irr::core::vector3df p = head.pos + d * dist;
+    p.Y = head.pos.Y + dy;
+    XrPosef out;
+    out.position = { p.X, p.Y, -p.Z };
+    // Quad normal (+Z in quad space) must point at the viewer: -d. In XR
+    // space d is (d.X, 0, -d.Z), so the normal is (-d.X, 0, d.Z).
+    float theta = atan2f(-d.X, d.Z);
+    out.orientation = { 0.0f, sinf(theta * 0.5f), 0.0f, cosf(theta * 0.5f) };
+    return out;
+}   // quadPoseInFront
+
+// ----------------------------------------------------------------------------
+bool VRManager::presentFlatGUI(unsigned width, unsigned height)
+{
+    if (!m_frame_begun || !m_head_valid)
+        return false;
+    if (m_ui.width != width || m_ui.height != height)
+    {
+        destroySwapchain(m_ui);
+        if (!createSwapchain(m_ui, width, height, false, "gui"))
+            return false;
+    }
+    unsigned fbo = 0;
+    if (!acquire(m_ui, fbo))
+        return false;
+    GLint prev_read = 0, prev_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_draw);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_draw);
+    release(m_ui);
+    if (!m_ui_placed)
+    {
+        m_ui_pose = quadPoseInFront(m_head, 2.2f, 0.0f);
+        m_ui_placed = true;
+    }
+    m_ui_height_m = m_ui_width_m * (float)height / (float)width;
+    m_ui_ready = true;
+    return true;
+}   // presentFlatGUI
+
+// ----------------------------------------------------------------------------
+bool VRManager::beginHUD(unsigned width, unsigned height, unsigned& fbo)
+{
+    if (!m_frame_begun)
+        return false;
+    if (m_hud.width != width || m_hud.height != height)
+    {
+        destroySwapchain(m_hud);
+        if (!createSwapchain(m_hud, width, height, false, "hud"))
+            return false;
+    }
+    if (!acquire(m_hud, fbo))
+        return false;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, width, height);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    return true;
+}   // beginHUD
+
+void VRManager::endHUD(bool submit_as_layer)
+{
+    release(m_hud);
+    m_hud_ready = submit_as_layer;
+}   // endHUD
+
+unsigned VRManager::getHUDTexture() const
+{
+    return m_hud.images.empty() ? 0 : m_hud.images[m_hud.acquired];
+}   // getHUDTexture
+
+void VRManager::placeHUDQuad(const XrPosef& pose, float w, float h,
+                             float opacity)
+{
+    m_hud_pose = pose;
+    m_hud_width_m = w;
+    m_hud_height_m = h;
+    m_hud_opacity = opacity;
+}   // placeHUDQuad
+
+// ----------------------------------------------------------------------------
+void VRManager::endFrame()
+{
+    if (!m_frame_begun)
+        return;
+    m_frame_begun = false;
+
+    XrCompositionLayerProjectionView pviews[NUM_EYES];
+    XrCompositionLayerProjection proj = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+    XrCompositionLayerQuad ui = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    XrCompositionLayerQuad hud = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    std::vector<const XrCompositionLayerBaseHeader*> layers;
+
+    if (m_frame_state.shouldRender && m_eyes_rendered && m_views_valid)
+    {
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            pviews[i] = { XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW };
+            pviews[i].pose = m_views[i].xr_pose;
+            pviews[i].fov = m_views[i].xr_fov;
+            pviews[i].subImage.swapchain = m_eye[i].handle;
+            pviews[i].subImage.imageRect.offset = { 0, 0 };
+            pviews[i].subImage.imageRect.extent =
+                { (int32_t)m_eye[i].width, (int32_t)m_eye[i].height };
+        }
+        proj.space = m_local_space;
+        proj.viewCount = NUM_EYES;
+        proj.views = pviews;
+        layers.push_back((XrCompositionLayerBaseHeader*)&proj);
+    }
+    if (m_frame_state.shouldRender && m_ui_ready)
+    {
+        ui.space = m_local_space;
+        ui.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        ui.subImage.swapchain = m_ui.handle;
+        ui.subImage.imageRect.extent = { (int32_t)m_ui.width,
+                                         (int32_t)m_ui.height };
+        ui.pose = m_ui_pose;
+        ui.size = { m_ui_width_m, m_ui_height_m };
+        layers.push_back((XrCompositionLayerBaseHeader*)&ui);
+    }
+    if (m_frame_state.shouldRender && m_hud_ready)
+    {
+        hud.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        hud.space = m_view_space;   // floating HUD stays in front of the head
+        hud.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        hud.subImage.swapchain = m_hud.handle;
+        hud.subImage.imageRect.extent = { (int32_t)m_hud.width,
+                                          (int32_t)m_hud.height };
+        hud.pose = m_hud_pose;
+        hud.size = { m_hud_width_m, m_hud_height_m };
+        layers.push_back((XrCompositionLayerBaseHeader*)&hud);
+    }
+
+    XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
+    ei.displayTime = m_frame_state.predictedDisplayTime;
+    ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    ei.layerCount = (uint32_t)layers.size();
+    ei.layers = layers.empty() ? NULL : layers.data();
+    XR_CHECK(xrEndFrame(m_session, &ei));
+}   // endFrame
+
+}   // namespace VR
+
+#endif   // ENABLE_OPENXR

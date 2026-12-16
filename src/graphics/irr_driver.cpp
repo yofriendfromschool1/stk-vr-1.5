@@ -16,6 +16,7 @@
 //  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "graphics/irr_driver.hpp"
+#include "vr/vr_hooks.hpp"
 
 #include "challenges/story_mode_timer.hpp"
 #include "config/player_manager.hpp"
@@ -2189,6 +2190,9 @@ void IrrDriver::update(float dt, bool is_loading)
 
     handleWindowResize();
 
+    // VR: wait for the compositor and locate the head/eyes for this frame.
+    VR::beginFrame();
+
     if (show_dialog_yes)
         new ConfirmResolutionDialog(false);
     else if (show_dialog_warn)
@@ -2241,6 +2245,9 @@ void IrrDriver::update(float dt, bool is_loading)
         m_video_driver->endScene();
 #endif
     }
+
+    // VR: hand the finished frame to the OpenXR compositor.
+    VR::endFrame(true);
 
     if (m_request_screenshot) doScreenShot();
 

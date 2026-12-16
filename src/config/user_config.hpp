@@ -549,6 +549,101 @@ namespace UserConfigParams
             &m_multitouch_group,
             "Draw steering wheel on right side.") );
 
+    // ---- VR (OpenXR) settings. Purely client side, never networked.
+#ifdef ANDROID
+#define STK_VR_MOBILE 1
+#else
+#define STK_VR_MOBILE 0
+#endif
+    PARAM_PREFIX GroupUserConfigParam        m_vr_group
+        PARAM_DEFAULT( GroupUserConfigParam("VR",
+                                            "Settings for the OpenXR VR mode") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_enabled
+            PARAM_DEFAULT( BoolUserConfigParam(STK_VR_MOBILE != 0, "vr_enabled",
+            &m_vr_group,
+            "Use the VR headset when an OpenXR runtime is available (desktop: also --vr / --no-vr)") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_steering_mode
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_steering_mode",
+            &m_vr_group,
+            "Steering: 0 = virtual wheel (grab with grip), 1 = joystick") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_wheel_sensitivity
+            PARAM_DEFAULT( FloatUserConfigParam(1.0f, "vr_wheel_sensitivity",
+            &m_vr_group, "Wheel rotation to steering ratio multiplier") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_wheel_deadzone
+            PARAM_DEFAULT( FloatUserConfigParam(3.0f, "vr_wheel_deadzone",
+            &m_vr_group, "Wheel deadzone in degrees") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_wheel_lock
+            PARAM_DEFAULT( FloatUserConfigParam(120.0f, "vr_wheel_lock",
+            &m_vr_group, "Wheel angle (degrees from centre) that equals full steering lock") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_haptics
+            PARAM_DEFAULT( FloatUserConfigParam(1.0f, "vr_haptics",
+            &m_vr_group, "Haptic intensity 0 (off) to 1.5") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_bumps
+            PARAM_DEFAULT( IntUserConfigParam(1, "vr_bumps",
+            &m_vr_group,
+            "Cockpit camera motion: 0 = off (stabilised), 1 = low, 2 = medium, 3 = full") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_lookback_yaw
+            PARAM_DEFAULT( FloatUserConfigParam(115.0f, "vr_lookback_yaw",
+            &m_vr_group, "Head yaw (degrees, left or right) that arms rear item firing") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_mirror
+            PARAM_DEFAULT( BoolUserConfigParam(!STK_VR_MOBILE,
+            "vr_mirror", &m_vr_group, "Show the cockpit rear-view mirror") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_mirror_quality
+            PARAM_DEFAULT( IntUserConfigParam(STK_VR_MOBILE ? 0 : 1,
+            "vr_mirror_quality", &m_vr_group, "Mirror quality: 0 = low, 1 = medium, 2 = high") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_mirror_half_rate
+            PARAM_DEFAULT( BoolUserConfigParam(STK_VR_MOBILE != 0,
+            "vr_mirror_half_rate", &m_vr_group, "Update the mirror every second frame") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_mirror_height
+            PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_mirror_height",
+            &m_vr_group, "Mirror height offset in metres") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_mirror_tilt
+            PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_mirror_tilt",
+            &m_vr_group, "Mirror tilt offset in degrees") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_hud_mode
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_hud_mode",
+            &m_vr_group,
+            "Race HUD: 0 = 3D dashboard, 1 = floating stereo panel, 2 = off") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_hud_scale
+            PARAM_DEFAULT( FloatUserConfigParam(1.0f, "vr_hud_scale",
+            &m_vr_group, "HUD scale multiplier") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_hud_height
+            PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_hud_height",
+            &m_vr_group, "HUD height offset in metres") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_hud_distance
+            PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_hud_distance",
+            &m_vr_group, "HUD distance offset in metres") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_hud_opacity
+            PARAM_DEFAULT( FloatUserConfigParam(0.55f, "vr_hud_opacity",
+            &m_vr_group, "HUD background opacity 0 to 1") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_seat_height
+            PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_seat_height",
+            &m_vr_group, "Seated eye height offset in metres") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_recenter_button
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_recenter_button",
+            &m_vr_group,
+            "Recenter binding: 0 = hold left stick click, 1 = hold right stick click, 2 = menu button only") );
+
     PARAM_PREFIX BoolUserConfigParam         m_multitouch_auto_acceleration
             PARAM_DEFAULT( BoolUserConfigParam(false, "multitouch_auto_acceleration",
             &m_multitouch_group,
