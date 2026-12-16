@@ -775,7 +775,11 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
         }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     }
-    if (m_sim_shot_frame > 0 && (int)m_frame_counter == m_sim_shot_frame)
+    // The shot counts frames that actually showed the stereo race view, so
+    // it does not depend on how long the track took to load.
+    if (m_eyes_rendered && compose_eyes)
+        m_sim_stereo_frames++;
+    if (m_sim_shot_frame > 0 && m_sim_stereo_frames == m_sim_shot_frame)
         saveShot(win_w, win_h);
 }   // presentSim
 

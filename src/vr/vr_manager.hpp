@@ -106,6 +106,7 @@ private:
     bool m_sim = false;
     float m_sim_yaw_deg = 0.0f;
     int m_sim_shot_frame = 0;
+    int m_sim_stereo_frames = 0;
     std::string m_sim_shot_path;
     bool initSim();
     void saveShot(unsigned w, unsigned h);

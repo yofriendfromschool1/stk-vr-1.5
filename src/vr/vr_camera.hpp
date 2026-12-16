@@ -30,6 +30,11 @@ namespace Tuning
      *  bounding box (height / length) measured from the model origin. */
     const float EYE_HEIGHT_FRAC   = 0.80f;
     const float EYE_Z_FRAC        = -0.10f;
+    /** Lowest plausible seated eye height (m) above the kart origin: flat
+     *  characterless karts (e.g. a black hole disc) have a tiny bounding
+     *  box, but the player still needs a normal driver's view. */
+    const float EYE_MIN_HEIGHT    = 0.62f;
+    const float EYE_MIN_FWD_OFFSET = -0.05f;
     /** Bump solver: spring frequency (rad/s) and damping ratio. */
     const float BUMP_OMEGA        = 16.0f;
     const float BUMP_ZETA         = 0.45f;
@@ -40,6 +45,10 @@ namespace Tuning
     /** Degrees of cabin roll per m/s^2 of lateral acceleration. */
     const float ROLL_PER_ACCEL    = 0.22f;
     const float MAX_TILT_DEG      = 4.5f;
+    /** Near clip plane for the eye cameras. STK's own camera uses 1 m, which
+     *  (with its D3D style depth range) would clip anything closer than half
+     *  a metre: hands, wheel and the dashboard all live inside that. */
+    const float EYE_NEAR_PLANE    = 0.06f;
     /** Hysteresis (degrees) below the look-back threshold for disarming. */
     const float LOOKBACK_HYST     = 8.0f;
 }
@@ -76,6 +85,7 @@ private:
     float m_noise_t = 0.0f;
     const AbstractKart* m_kart = NULL;
     bool m_anchor_overridden = false;
+    irr::core::vector3df m_eye_override;
 
     // Look back detector
     float m_head_yaw_deg = 0.0f;
@@ -111,6 +121,7 @@ public:
     const irr::core::vector3df& getEyeAnchorLocal() const { return m_eye_local; }
     irr::core::vector3df getEyeAnchorWorld() const
     { return cockpitToWorld(m_eye_local + irr::core::vector3df(0, m_bump_y, 0)); }
+    const irr::core::vector3df& getOrigin() const { return m_origin; }
     const irr::core::vector3df& cockpitRight() const { return m_right; }
     const irr::core::vector3df& cockpitUp() const { return m_up; }
     const irr::core::vector3df& cockpitForward() const { return m_fwd; }
@@ -120,7 +131,7 @@ public:
     /** Override the eye anchor with the real driver head position (set by
      *  VRAvatar when the kart has a rigged driver). */
     void setEyeAnchor(const irr::core::vector3df& local)
-    { m_eye_local = local; m_anchor_overridden = true; }
+    { m_eye_override = local; m_anchor_overridden = true; }
     void resetEyeAnchorToDefault();
 
     // ---- look back -----------------------------------------------------

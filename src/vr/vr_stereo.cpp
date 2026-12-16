@@ -18,9 +18,11 @@
 #include "graphics/camera/camera.hpp"
 #include "graphics/irr_driver.hpp"
 #include "karts/abstract_kart.hpp"
+#include "vr/vr_avatar.hpp"
 #include "vr/vr_camera.hpp"
 #include "vr/vr_gl.hpp"
 #include "vr/vr_hud.hpp"
+#include "vr/vr_input.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_mirror.hpp"
 #include "vr/vr_ui_quad.hpp"
@@ -59,7 +61,11 @@ bool begin(Camera* camera, float dt)
     VRCamera::create();
     VRMirror::create();
     VRHud::create();
+    VRAvatar::create();
+    VRInput::create();
+    VRInput::get()->update(dt);
     VRCamera::get()->update(dt, camera->getKart());
+    VRAvatar::get()->update(dt, camera->getKart());
     return VRCamera::get()->isValid();
 }   // begin
 
@@ -111,7 +117,7 @@ void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node)
     // transform is only refreshed in OnAnimate (already run this frame).
     node->updateAbsolutePosition();
     node->setProjectionMatrix(
-        vr->getProjection(eye, node->getNearValue(), node->getFarValue()),
+        vr->getProjection(eye, Tuning::EYE_NEAR_PLANE, node->getFarValue()),
         false);
 }   // setupEyeCamera
 
@@ -125,6 +131,8 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
     m.view = irr_driver->getViewMatrix();
     m.proj = irr_driver->getProjMatrix();
     GL::copySceneDepth(scene_depth, scene_w, scene_h, eye_w, eye_h);
+    if (VRAvatar::get())
+        VRAvatar::get()->drawFallback(m);
     if (VRMirror::get())
         VRMirror::get()->draw(m);
     if (VRHud::get())

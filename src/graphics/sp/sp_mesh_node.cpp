@@ -171,6 +171,23 @@ IMesh* SPMeshNode::getMeshForCurrentFrame()
     }
     m_mesh->getSkinningMatrices(getFrameNr(), m_skinning_matrices,
         m_saved_transition_frame, TransitingBlend);
+    if (m_pose_modifier)
+    {
+        // The armature scratch data still holds this node's pose: let the
+        // modifier adjust the mesh space world matrices, then re-derive the
+        // skinning matrices (world * inverse bind) from them.
+        unsigned offset = 0;
+        for (GE::Armature& arm : m_mesh->getArmatures())
+        {
+            m_pose_modifier(arm);
+            for (unsigned i = 0; i < arm.m_joint_used; i++)
+            {
+                m_skinning_matrices[offset + i] =
+                    arm.m_world_matrices[i].first * arm.m_joint_matrices[i];
+            }
+            offset += arm.m_joint_used;
+        }
+    }
     recursiveUpdateAbsolutePosition();
 
     for (GE::Armature& arm : m_mesh->getArmatures())

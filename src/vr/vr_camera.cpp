@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 using irr::core::vector3df;
 
@@ -66,7 +68,8 @@ void VRCamera::resetEyeAnchorToDefault()
     // derived from the kart's bounding box; VRAvatar overrides it with the
     // real head bone when there is one.
     m_eye_local = vector3df(0.0f,
-        m_height * Tuning::EYE_HEIGHT_FRAC + UserConfigParams::m_vr_seat_height,
+        std::max(Tuning::EYE_MIN_HEIGHT, m_height * Tuning::EYE_HEIGHT_FRAC) +
+            UserConfigParams::m_vr_seat_height,
         m_len * Tuning::EYE_Z_FRAC);
 }   // resetEyeAnchorToDefault
 
@@ -89,7 +92,10 @@ void VRCamera::update(float dt, const AbstractKart* kart)
         resetEyeAnchorToDefault();
     }
     // keep the default anchor in sync with the live seat height setting
-    if (!m_anchor_overridden)
+    if (m_anchor_overridden)
+        m_eye_local = m_eye_override +
+            vector3df(0, UserConfigParams::m_vr_seat_height, 0);
+    else
         resetEyeAnchorToDefault();
 
     const int level = UserConfigParams::m_vr_bumps;
@@ -269,6 +275,21 @@ void VRCamera::getEyeCamera(int eye, bool flip, vector3df& pos, vector3df& targe
     pos = w.pos;
     target = w.pos + w.fwd;
     up = w.up;
+
+    // Developer aid for --vr-sim: look at the cockpit from outside to inspect
+    // the avatar (STK_VR_SIM_THIRD="side,height,back" in metres, default
+    // a three-quarter view from behind).
+    static const char* third = getenv("STK_VR_SIM_THIRD");
+    if (third && VRManager::get() && VRManager::get()->isSim())
+    {
+        float sx = 0.9f, sy = 0.9f, sz = -1.1f;
+        sscanf(third, "%f,%f,%f", &sx, &sy, &sz);
+        const vector3df centre = cockpitToWorld(vector3df(0, m_height * 0.5f, 0));
+        pos = centre + m_right * sx + m_up * sy + m_fwd * sz +
+              m_right * (eye == 0 ? -0.032f : 0.032f);
+        target = centre;
+        up = vector3df(0, 1, 0);
+    }
 }   // getEyeCamera
 
 }   // namespace VR

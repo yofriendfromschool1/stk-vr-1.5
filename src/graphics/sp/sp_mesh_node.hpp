@@ -21,6 +21,7 @@
 #include "../../../lib/irrlicht/source/Irrlicht/CAnimatedMeshSceneNode.h"
 #include <array>
 #include <cassert>
+#include <functional>
 #include <string>
 #include <memory>
 #include <vector>
@@ -28,7 +29,7 @@
 
 using namespace irr;
 using namespace scene;
-namespace GE { class GERenderInfo; }
+namespace GE { class GERenderInfo; struct Armature; }
 
 namespace SP
 {
@@ -55,6 +56,9 @@ private:
     float m_saved_transition_frame;
 
     std::vector<core::matrix4> m_skinning_matrices;
+
+    /** Optional client side visual pose modifier (used by the VR avatar). */
+    std::function<void(GE::Armature&)> m_pose_modifier;
 
     video::SColorf m_glow_color;
 
@@ -108,6 +112,17 @@ public:
     virtual void checkJoints() {}
     // ------------------------------------------------------------------------
     SPMesh* getSPM() const { return m_mesh; }
+    // ------------------------------------------------------------------------
+    /** Lets client side code adjust the skeleton (mesh space world matrices
+     *  in arm.m_world_matrices) after the animation pose was computed and
+     *  before the skinning matrices are derived. Visual only: the callback
+     *  runs while drawing and must not touch gameplay state. Pass an empty
+     *  function to remove. */
+    void setPoseModifier(const std::function<void(GE::Armature&)>& modifier)
+    {
+        m_pose_modifier = modifier;
+    }
+    bool hasPoseModifier() const { return (bool)m_pose_modifier; }
     // ------------------------------------------------------------------------
     int getTotalJoints() const;
     // ------------------------------------------------------------------------
