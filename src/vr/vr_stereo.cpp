@@ -1,0 +1,104 @@
+//  SuperTuxKart - a fun racing game with go-kart
+//  Copyright (C) 2026 SuperTuxKart-Team
+//
+//  This program is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU General Public License
+//  as published by the Free Software Foundation; either version 3
+//  of the License, or (at your option) any later version.
+//
+//  This program is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details.
+
+#ifdef ENABLE_OPENXR
+
+#include "vr/vr_stereo.hpp"
+
+#include "graphics/camera/camera.hpp"
+#include "karts/abstract_kart.hpp"
+#include "vr/vr_camera.hpp"
+#include "vr/vr_manager.hpp"
+
+namespace VR
+{
+namespace Stereo
+{
+// ----------------------------------------------------------------------------
+bool targetSize(unsigned& w, unsigned& h)
+{
+    VRManager* vr = VRManager::get();
+    if (!vr || vr->getEyeWidth() == 0)
+        return false;
+    w = vr->getEyeWidth();
+    h = vr->getEyeHeight();
+    return true;
+}   // targetSize
+
+// ----------------------------------------------------------------------------
+bool available(bool is_loading)
+{
+    VRManager* vr = VRManager::get();
+    if (!vr || is_loading || !VRManager::isRendering() || !vr->shouldRender() ||
+        !vr->hasViews() || !vr->hasHeadPose())
+        return false;
+    // One local player gets the cockpit; split screen stays flat.
+    if (Camera::getNumCameras() != 1)
+        return false;
+    return Camera::getCamera(0)->getKart() != NULL;
+}   // available
+
+// ----------------------------------------------------------------------------
+bool begin(Camera* camera, float dt)
+{
+    VRCamera::create();
+    VRCamera::get()->update(dt, camera->getKart());
+    return VRCamera::get()->isValid();
+}   // begin
+
+// ----------------------------------------------------------------------------
+bool acquireEye(int eye, unsigned& fbo, unsigned& w, unsigned& h)
+{
+    VRManager* vr = VRManager::get();
+    if (!vr->acquireEye(eye, fbo))
+        return false;
+    w = vr->getEyeWidth();
+    h = vr->getEyeHeight();
+    return true;
+}   // acquireEye
+
+// ----------------------------------------------------------------------------
+void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node)
+{
+    VRManager* vr = VRManager::get();
+    irr::core::vector3df pos, target, up;
+    VRCamera::get()->getEyeCamera(eye, false /*look-back flip: VRInput*/, pos,
+                                  target, up);
+    node->setPosition(pos);
+    node->setTarget(target);
+    node->setUpVector(up);
+    // The camera node is parented to the scene root, but its absolute
+    // transform is only refreshed in OnAnimate (already run this frame).
+    node->updateAbsolutePosition();
+    node->setProjectionMatrix(
+        vr->getProjection(eye, node->getNearValue(), node->getFarValue()),
+        false);
+}   // setupEyeCamera
+
+// ----------------------------------------------------------------------------
+void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
+               unsigned scene_h, unsigned eye_w, unsigned eye_h)
+{
+    VRManager::get()->releaseEye(eye);
+}   // finishEye
+
+// ----------------------------------------------------------------------------
+void end()
+{
+    VRManager::get()->setEyesRendered();
+}   // end
+
+}   // namespace Stereo
+}   // namespace VR
+
+#endif   // ENABLE_OPENXR

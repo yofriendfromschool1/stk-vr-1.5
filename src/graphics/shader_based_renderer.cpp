@@ -46,6 +46,9 @@
 #include "utils/profiler.hpp"
 #include "utils/string_utils.hpp"
 #include "vr/vr_hooks.hpp"
+#ifdef ENABLE_OPENXR
+#include "vr/vr_stereo.hpp"
+#endif
 
 #include "../../lib/irrlicht/source/Irrlicht/CSceneManager.h"
 #include "../../lib/irrlicht/source/Irrlicht/os.h"
@@ -630,10 +633,17 @@ void ShaderBasedRenderer::onLoadWorld()
     const core::recti &viewport = Camera::getCamera(0)->getViewport();
     unsigned int width = viewport.LowerRightCorner.X - viewport.UpperLeftCorner.X;
     unsigned int height = viewport.LowerRightCorner.Y - viewport.UpperLeftCorner.Y;
+    bool default_fbo_only = !CVS->isDeferredEnabled();
+#ifdef ENABLE_OPENXR
+    // VR renders each eye into the headset swapchain size, and (forward
+    // renderer) needs the offscreen colour/depth targets to do so.
+    if (VR::Stereo::targetSize(width, height))
+        default_fbo_only = false;
+#endif
 
     RTT* rtts = new RTT(width, height, CVS->isDeferredEnabled() ?
                         UserConfigParams::m_scale_rtts_factor : 1.0f,
-                        !CVS->isDeferredEnabled());
+                        default_fbo_only);
     setRTT(rtts);
 }
 
@@ -714,6 +724,12 @@ void ShaderBasedRenderer::addSunLight(const core::vector3df &pos)
 // ----------------------------------------------------------------------------
 void ShaderBasedRenderer::render(float dt, bool is_loading)
 {
+#ifdef ENABLE_OPENXR
+    // Stereo cockpit rendering for the headset. Falls through to the normal
+    // flat path when VR is unavailable this frame (loading, split screen).
+    if (VR::isActive() && renderVR(dt, is_loading))
+        return;
+#endif
     World *world = World::getWorld(); // Never NULL.
     Track *track = Track::getCurrentTrack();
     
@@ -833,6 +849,125 @@ void ShaderBasedRenderer::render(float dt, bool is_loading)
 
     m_post_processing->update(dt);
 } //render
+
+// ----------------------------------------------------------------------------
+#ifdef ENABLE_OPENXR
+/** Renders the single local player's cockpit once per eye into the headset
+ *  swapchains. The 2D GUI (menus, pause) still goes to the window and is
+ *  put on the floating quad by VR::presentGUI(). Purely visual: nothing here
+ *  touches simulation state. */
+bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
+{
+    if (!VR::Stereo::available(is_loading) || !m_rtts)
+        return false;
+    unsigned eye_w = 0, eye_h = 0;
+    VR::Stereo::targetSize(eye_w, eye_h);
+    const float rtt_scale = CVS->isDeferredEnabled() ?
+        UserConfigParams::m_scale_rtts_factor : 1.0f;
+    if (m_rtts->getWidth() != (unsigned)(eye_w * rtt_scale) ||
+        m_rtts->getHeight() != (unsigned)(eye_h * rtt_scale))
+        return false;   // render targets were sized for the window
+
+    World *world = World::getWorld();
+    Track *track = Track::getCurrentTrack();
+    RaceGUIBase *rg = world->getRaceGUI();
+    if (rg) rg->update(dt);
+
+    if (!CVS->isDeferredEnabled())
+        prepareForwardRenderer();
+
+    static_cast<scene::CSceneManager *>(irr_driver->getSceneManager())
+        ->OnAnimate(os::Timer::getTime());
+
+    Camera * const camera = Camera::getCamera(0);
+    scene::ICameraSceneNode * const camnode = camera->getCameraSceneNode();
+    if (!VR::Stereo::begin(camera, dt))
+        return false;
+
+    SP::sp_cur_player = 0;
+    irr_driver->getSceneManager()->setActiveCamera(camnode);
+    if (rg) rg->preRenderCallback(camera);
+
+    const bool is_race = StateManager::get()->getGameState() == GUIEngine::GAME;
+    const core::matrix4 saved_projection = camnode->getProjectionMatrix();
+    const core::vector3df saved_pos = camnode->getPosition();
+    const core::vector3df saved_target = camnode->getTarget();
+    const core::vector3df saved_up = camnode->getUpVector();
+
+    for (int eye = 0; eye < 2; eye++)
+    {
+        unsigned fbo = 0, w = 0, h = 0;
+        if (!VR::Stereo::acquireEye(eye, fbo, w, h))
+            continue;
+        SP::sp_cur_buf_id[0] = (SP::sp_cur_buf_id[0] + 1) % 3;
+
+        VR::Stereo::setupEyeCamera(eye, camnode);
+        computeMatrixesAndCameras(camnode, m_rtts->getWidth(),
+                                  m_rtts->getHeight());
+
+        FrameBuffer *scene_fbo = NULL;
+        if (CVS->isDeferredEnabled())
+        {
+            renderSceneDeferred(camnode, dt, track->hasShadows(), false);
+            scene_fbo = m_post_processing->render(camnode, is_race, m_rtts);
+        }
+        else
+        {
+            renderScene(camnode, dt, track->hasShadows(), true);
+            scene_fbo = &m_rtts->getFBO(FBO_COLORS);
+        }
+
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, w, h);
+        glDisable(GL_SCISSOR_TEST);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glDepthMask(GL_TRUE);
+        glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT |
+                GL_STENCIL_BUFFER_BIT);
+        m_post_processing->renderPassThrough(scene_fbo->getRTT()[0], w, h);
+        glBindVertexArray(0);
+
+        VR::Stereo::finishEye(eye, m_rtts->getDepthStencilTexture(),
+                              m_rtts->getWidth(), m_rtts->getHeight(), w, h);
+    }
+    VR::Stereo::end();
+
+    // Hand the camera node back to STK exactly as it was.
+    camnode->setProjectionMatrix(saved_projection, false);
+    camnode->setPosition(saved_pos);
+    camnode->setTarget(saved_target);
+    camnode->setUpVector(saved_up);
+    camera->setPreviousPVMatrix(irr_driver->getProjViewMatrix());
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glUseProgram(0);
+
+    // 2D part: menus/pause/HUD go to the window; presentGUI() puts them on the
+    // floating quad when they are needed.
+    glBindFramebuffer(GL_FRAMEBUFFER, irr_driver->getDefaultFramebuffer());
+    irr_driver->getVideoDriver()->setViewPort(core::recti(0, 0,
+        irr_driver->getActualScreenSize().Width,
+        irr_driver->getActualScreenSize().Height));
+    m_current_screen_size = core::vector2df(
+        (float)irr_driver->getActualScreenSize().Width,
+        (float)irr_driver->getActualScreenSize().Height);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+    if (rg)
+        rg->renderPlayerView(camera, dt);
+    {
+        ScopedGPUTimer Timer(irr_driver->getGPUTimer(Q_GUI));
+        GUIEngine::render(dt, is_loading);
+    }
+    VR::presentGUI();
+    irr_driver->getVideoDriver()->endScene();
+    m_post_processing->update(dt);
+    return true;
+}   // renderVR
+#endif   // ENABLE_OPENXR
 
 // ----------------------------------------------------------------------------
 std::unique_ptr<RenderTarget> ShaderBasedRenderer::createRenderTarget(const irr::core::dimension2du &dimension,

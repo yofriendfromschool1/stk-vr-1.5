@@ -98,6 +98,18 @@ private:
     bool m_eyes_rendered = false;
     uint64_t m_frame_counter = 0;
 
+    // Simulation mode (--vr-sim): no OpenXR at all. Fake head/eyes and
+    // plain GL textures stand in for the headset so the whole stereo
+    // pipeline (per-eye render, cockpit HUD, mirror, hands) can be developed
+    // and tested on a machine without a headset: the two eyes are shown
+    // side by side in the desktop window.
+    bool m_sim = false;
+    float m_sim_yaw_deg = 0.0f;
+    int m_sim_shot_frame = 0;
+    std::string m_sim_shot_path;
+    bool initSim();
+    void saveShot(unsigned w, unsigned h);
+
     // GUI quad layers
     bool m_ui_ready = false;
     bool m_hud_ready = false;
@@ -134,6 +146,11 @@ public:
      *  Returns false (and logs why) if no runtime/headset is available, in
      *  which case STK simply keeps running on the flat screen. */
     static bool create();
+    /** Headset-less simulation (see m_sim). */
+    static bool createSim();
+    bool isSim() const { return m_sim; }
+    /** Sim only: composes the eyes into the window just before the swap. */
+    void presentSim(unsigned win_w, unsigned win_h, bool compose_eyes);
     static void destroy();
     static VRManager* get() { return s_instance; }
     /** True when a VR session exists (even if not currently visible). */

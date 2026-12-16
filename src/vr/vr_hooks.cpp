@@ -18,13 +18,16 @@
 #include "config/user_config.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_ui_quad.hpp"
+#include "graphics/irr_driver.hpp"
 #include "utils/log.hpp"
 
 namespace VR
 {
 // ----------------------------------------------------------------------------
-bool init(bool force)
+bool init(bool force, bool simulate)
 {
+    if (simulate)
+        return VRManager::createSim();
     if (!force && !UserConfigParams::m_vr_enabled)
     {
         Log::info("VR", "VR disabled in the config (use --vr to enable)");
@@ -59,7 +62,16 @@ void endFrame(bool gui_visible)
 }   // endFrame
 
 // ----------------------------------------------------------------------------
-void presentGUI() { UIQuad::present(); }
+void presentGUI()
+{
+    UIQuad::present();
+    VRManager* vr = VRManager::get();
+    if (vr && vr->isSim())
+    {
+        const irr::core::dimension2du s = irr_driver->getActualScreenSize();
+        vr->presentSim(s.Width, s.Height, !UIQuad::isMenuVisible());
+    }
+}
 
 }   // namespace VR
 

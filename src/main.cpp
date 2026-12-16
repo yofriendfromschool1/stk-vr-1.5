@@ -682,6 +682,8 @@ void cmdLineHelp()
     "       --vr               Run in a VR headset through OpenXR (builds with\n"
     "                          USE_OPENXR), falls back to the flat screen.\n"
     "       --no-vr            Never start OpenXR, even if enabled in the config.\n"
+    "       --vr-sim           Developer: simulate a headset, show both eyes side by\n"
+    "                          side in the window (env STK_VR_SIM_YAW/_SHOT/_SHOT_PATH).\n"
     "       --log=N            Set the verbosity to a value between\n"
     "                          0 (Debug) and 5 (Only Fatal messages)\n"
     "       --logbuffer=N      Buffers up to N lines log lines before writing.\n"
@@ -2315,7 +2317,7 @@ int main(int argc, char *argv[])
         // VR: needs the GL context created by initRest(). Falls back to the
         // normal flat-screen game if there is no runtime or headset.
         if (!GUIEngine::isNoGraphics() && !CommandLine::has("--no-vr"))
-            VR::init(CommandLine::has("--vr"));
+            VR::init(CommandLine::has("--vr"), CommandLine::has("--vr-sim"));
 
 #ifdef ENABLE_WIIUSE
         wiimote_manager = new WiimoteManager();

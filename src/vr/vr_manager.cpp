@@ -21,6 +21,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace VR
@@ -79,6 +81,8 @@ VRManager::~VRManager()
         destroySwapchain(m_eye[i]);
     destroySwapchain(m_ui);
     destroySwapchain(m_hud);
+    if (m_sim)
+        return;
     if (m_view_space) xrDestroySpace(m_view_space);
     if (m_local_space) xrDestroySpace(m_local_space);
     if (m_session) xrDestroySession(m_session);
@@ -102,6 +106,22 @@ bool VRManager::create()
               mgr->m_runtime_name.c_str());
     return true;
 }   // create
+
+// ----------------------------------------------------------------------------
+bool VRManager::createSim()
+{
+    if (s_instance)
+        return true;
+    VRManager* mgr = new VRManager();
+    if (!mgr->initSim())
+    {
+        delete mgr;
+        return false;
+    }
+    s_instance = mgr;
+    Log::info("VR", "Headset simulation active (--vr-sim)");
+    return true;
+}   // createSim
 
 // ----------------------------------------------------------------------------
 void VRManager::destroy()
@@ -231,6 +251,38 @@ bool VRManager::initSession()
 bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
                                 bool with_depth, const char* name)
 {
+    if (m_sim)
+    {
+        GLuint tex = 0;
+        glGenTextures(1, &tex);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        sc.images.push_back(tex);
+        sc.width = w;
+        sc.height = h;
+        if (with_depth)
+        {
+            glGenRenderbuffers(1, &sc.depth_rb);
+            glBindRenderbuffer(GL_RENDERBUFFER, sc.depth_rb);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        }
+        GLuint fbo = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                               GL_TEXTURE_2D, tex, 0);
+        if (with_depth)
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,
+                GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sc.depth_rb);
+        sc.fbos.push_back(fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return true;
+    }
     XrSwapchainCreateInfo ci = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
     ci.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
                     XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
@@ -281,6 +333,14 @@ void VRManager::destroySwapchain(Swapchain& sc)
         glDeleteFramebuffers((GLsizei)sc.fbos.size(), sc.fbos.data());
     if (sc.depth_rb)
         glDeleteRenderbuffers(1, &sc.depth_rb);
+    if (m_sim)
+    {
+        if (!sc.images.empty())
+            glDeleteTextures((GLsizei)sc.images.size(),
+                             (const GLuint*)sc.images.data());
+        sc = Swapchain();
+        return;
+    }
     if (sc.handle)
         xrDestroySwapchain(sc.handle);
     sc = Swapchain();
@@ -289,6 +349,15 @@ void VRManager::destroySwapchain(Swapchain& sc)
 // ----------------------------------------------------------------------------
 bool VRManager::acquire(Swapchain& sc, unsigned& fbo_out)
 {
+    if (m_sim)
+    {
+        if (sc.fbos.empty() || sc.is_acquired)
+            return false;
+        sc.acquired = 0;
+        sc.is_acquired = true;
+        fbo_out = sc.fbos[0];
+        return true;
+    }
     if (!sc.handle || sc.is_acquired)
         return false;
     XrSwapchainImageAcquireInfo ai = { XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
@@ -308,6 +377,11 @@ void VRManager::release(Swapchain& sc)
 {
     if (!sc.is_acquired)
         return;
+    if (m_sim)
+    {
+        sc.is_acquired = false;
+        return;
+    }
     glFlush();
     XrSwapchainImageReleaseInfo ri = { XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
     XR_CHECK(xrReleaseSwapchainImage(sc.handle, &ri));
@@ -381,6 +455,41 @@ bool VRManager::beginFrame()
     m_hud_ready = false;
     if (!m_session_running)
         return false;
+
+    if (m_sim)
+    {
+        // A seated head 1.2 m above the origin, eyes 64 mm apart, symmetric
+        // 50 degree half-FOV. Yaw can be set with --vr-sim-yaw=<deg>.
+        m_frame_state = { XR_TYPE_FRAME_STATE };
+        m_frame_state.shouldRender = XR_TRUE;
+        m_frame_state.predictedDisplayTime = (XrTime)(m_frame_counter * 11111111);
+        m_frame_state.predictedDisplayPeriod = 11111111;
+        m_frame_begun = true;
+        m_frame_counter++;
+        const float yaw = m_sim_yaw_deg * PI_F / 180.0f;
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            Pose p;
+            p.right = irr::core::vector3df(cosf(yaw), 0, -sinf(yaw));
+            p.fwd = irr::core::vector3df(sinf(yaw), 0, cosf(yaw));
+            p.pos = irr::core::vector3df(0, 1.2f, 0) +
+                p.right * (i == 0 ? -0.032f : 0.032f);
+            m_views[i].pose = p;
+            m_views[i].xr_fov = { -0.87f, 0.87f, 0.87f, -0.87f };
+        }
+        m_views_valid = true;
+        m_head = m_views[0].pose;
+        m_head.pos = irr::core::vector3df(0, 1.2f, 0);
+        m_head_valid = true;
+        if (m_recenter_pending)
+        {
+            m_recenter_pos = m_head.pos;
+            m_recenter_yaw = 0.0f;
+            m_recenter_pending = false;
+            m_ui_placed = false;
+        }
+        return true;
+    }
 
     XrFrameWaitInfo wi = { XR_TYPE_FRAME_WAIT_INFO };
     m_frame_state = { XR_TYPE_FRAME_STATE };
@@ -568,6 +677,8 @@ void VRManager::endFrame()
     if (!m_frame_begun)
         return;
     m_frame_begun = false;
+    if (m_sim)
+        return;
 
     XrCompositionLayerProjectionView pviews[NUM_EYES];
     XrCompositionLayerProjection proj = { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
@@ -623,6 +734,73 @@ void VRManager::endFrame()
     ei.layers = layers.empty() ? NULL : layers.data();
     XR_CHECK(xrEndFrame(m_session, &ei));
 }   // endFrame
+
+// ----------------------------------------------------------------------------
+bool VRManager::initSim()
+{
+    m_sim = true;
+    m_session_running = true;
+    m_state = XR_SESSION_STATE_FOCUSED;
+    m_runtime_name = "simulation";
+    m_swapchain_format = 0x8058;
+    const char* yaw = getenv("STK_VR_SIM_YAW");
+    if (yaw) m_sim_yaw_deg = (float)atof(yaw);
+    const char* shot = getenv("STK_VR_SIM_SHOT");
+    if (shot) m_sim_shot_frame = atoi(shot);
+    const char* path = getenv("STK_VR_SIM_SHOT_PATH");
+    m_sim_shot_path = path ? path : "vr_sim_shot.png";
+    return createSwapchain(m_eye[0], 960, 1080, true, "eye") &&
+           createSwapchain(m_eye[1], 960, 1080, true, "eye");
+}   // initSim
+
+// ----------------------------------------------------------------------------
+/** Composes both eyes side by side into the window's back buffer. */
+void VRManager::presentSim(unsigned win_w, unsigned win_h,
+                           bool compose_eyes)
+{
+    if (!m_sim || !m_frame_begun)
+        return;
+    if (m_eyes_rendered && compose_eyes)
+    {
+        GLint prev_draw = 0;
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_draw);
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, m_eye[i].fbos[0]);
+            glBlitFramebuffer(0, 0, m_eye[i].width, m_eye[i].height,
+                              i * (win_w / 2), 0, (i + 1) * (win_w / 2), win_h,
+                              GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    }
+    if (m_sim_shot_frame > 0 && (int)m_frame_counter == m_sim_shot_frame)
+        saveShot(win_w, win_h);
+}   // presentSim
+
+// ----------------------------------------------------------------------------
+void VRManager::saveShot(unsigned w, unsigned h)
+{
+    std::vector<unsigned char> px((size_t)w * h * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    // flip vertically and write a minimal uncompressed TGA (no deps)
+    FILE* f = fopen(m_sim_shot_path.c_str(), "wb");
+    if (!f)
+        return;
+    unsigned char hdr[18] = { 0, 0, 2, 0,0,0,0,0, 0,0,0,0,
+        (unsigned char)(w & 255), (unsigned char)(w >> 8),
+        (unsigned char)(h & 255), (unsigned char)(h >> 8), 32, 8 };
+    fwrite(hdr, 1, 18, f);
+    for (size_t i = 0; i < px.size(); i += 4)
+    {
+        unsigned char bgra[4] = { px[i + 2], px[i + 1], px[i], 255 };
+        fwrite(bgra, 1, 4, f);
+    }
+    fclose(f);
+    Log::info("VR", "Saved simulation screenshot %s", m_sim_shot_path.c_str());
+}   // saveShot
 
 }   // namespace VR
 

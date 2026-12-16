@@ -22,7 +22,7 @@ namespace VR
 #ifdef ENABLE_OPENXR
 /** Bring up OpenXR (needs the GL context). `force` = --vr was given.
  *  Returns false when running flat (no runtime/headset/disabled). */
-bool init(bool force);
+bool init(bool force, bool simulate = false);
 void shutdown();
 /** True when an OpenXR session exists. */
 bool isActive();
@@ -35,7 +35,7 @@ void endFrame(bool gui_visible);
  *  VR quad (menus, pause, results, lobby, VR settings ...). */
 void presentGUI();
 #else
-inline bool init(bool) { return false; }
+inline bool init(bool, bool = false) { return false; }
 inline void shutdown() {}
 inline bool isActive() { return false; }
 inline void beginFrame() {}
