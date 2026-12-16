@@ -15,8 +15,9 @@ export NDK_BUILD_SCRIPT="$DIRNAME/Android.mk"
 #export NDK_CCACHE=ccache
 export CPU_CORE="-j$(($(nproc) + 1))"
 
+# 24 is the lowest level the OpenXR loader (and therefore VR) supports.
 if [ -z "$STK_MIN_ANDROID_SDK" ]; then
-    export STK_MIN_ANDROID_SDK=21
+    export STK_MIN_ANDROID_SDK=24
 fi
 
 if [ -z "$STK_TARGET_ANDROID_SDK" ]; then

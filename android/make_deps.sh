@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Tested with NDK 28.1.13356709
 
 export DIRNAME=$(realpath "$(dirname "$0")")

@@ -57,14 +57,15 @@ android
     {
         versionCode project.getProperty('version_code').toInteger()
         versionName project.getProperty('version_name')
-        minSdkVersion min_sdk_version.toInteger()
+        // the Khronos OpenXR loader needs API 24
+        minSdkVersion Math.max(min_sdk_version.toInteger(), 24)
         compileSdkVersion compile_sdk_version.toInteger()
         targetSdkVersion target_sdk_version.toInteger()
         externalNativeBuild
         {
             ndkBuild
             {
-                def app_platform = "APP_PLATFORM=android-${min_sdk_version}"
+                def app_platform = "APP_PLATFORM=android-${Math.max(min_sdk_version.toInteger(), 24)}"
                 arguments app_platform, 'APP_STL=c++_static', cpu_core
                 if (project.getProperty('compile_arch') == 'all')
                 {

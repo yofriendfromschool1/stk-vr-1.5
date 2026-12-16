@@ -409,5 +409,5 @@ include $(BUILD_SHARED_LIBRARY)
 include $(CLEAR_VARS)
 $(call import-module, android/cpufeatures)
 ifeq ($(TARGET_ARCH_ABI), arm64-v8a)
-$(call import-module, prefab/openxr_loader)
+$(call import-module, prefab/OpenXR)
 endif
