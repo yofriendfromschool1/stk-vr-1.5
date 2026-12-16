@@ -16,6 +16,7 @@
 #include "vr/vr_gl.hpp"
 
 #include "graphics/gl_headers.hpp"
+#include "graphics/irr_driver.hpp"
 #include "utils/log.hpp"
 
 #include <string>
@@ -36,7 +37,7 @@ unsigned s_vao = 0;
 unsigned s_vbo = 0, s_ibo = 0;
 
 struct Prog { unsigned id = 0; };
-Prog s_quad, s_depth, s_mesh;
+Prog s_quad, s_depth, s_mesh, s_vignette;
 
 unsigned compile(const char* vs_src, const char* fs_src)
 {
@@ -113,13 +114,40 @@ uniform sampler2D u_tex;
 uniform vec4 u_color;
 uniform float u_flip;
 uniform int u_use_tex;
+uniform int u_premultiplied;
 in vec2 v_uv;
 out vec4 o_color;
 void main()
 {
     vec2 uv = vec2(mix(v_uv.x, 1.0 - v_uv.x, u_flip), v_uv.y);
     vec4 c = (u_use_tex != 0) ? texture(u_tex, uv) * u_color : u_color;
+    if (u_premultiplied != 0)
+    {
+        vec4 t = texture(u_tex, uv);
+        c = vec4(t.rgb, sqrt(t.a)) * u_color.a;
+    }
     o_color = c;
+}
+)");
+
+    s_vignette.id = compile(R"(
+out vec2 v_ndc;
+void main()
+{
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+    v_ndc = p;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)", R"(
+uniform vec2 u_center;
+uniform vec3 u_params;   // inner, outer, strength
+in vec2 v_ndc;
+out vec4 o_color;
+void main()
+{
+    float d = length(v_ndc - u_center);
+    o_color = vec4(0.0, 0.0, 0.0,
+                   u_params.z * smoothstep(u_params.x, u_params.y, d));
 }
 )");
 
@@ -225,6 +253,8 @@ void drawQuad(const EyeMatrices& m, const QuadDesc& q)
     glUniform4fv(glGetUniformLocation(s_quad.id, "u_color"), 1, q.color);
     glUniform1f(glGetUniformLocation(s_quad.id, "u_flip"), q.flip_u ? 1.0f : 0.0f);
     glUniform1i(glGetUniformLocation(s_quad.id, "u_use_tex"), q.texture ? 1 : 0);
+    glUniform1i(glGetUniformLocation(s_quad.id, "u_premultiplied"),
+                q.premultiplied ? 1 : 0);
     if (q.texture)
     {
         glActiveTexture(GL_TEXTURE0);
@@ -239,7 +269,8 @@ void drawQuad(const EyeMatrices& m, const QuadDesc& q)
     {
         glEnable(GL_BLEND);
         glBlendEquation(GL_FUNC_ADD);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glBlendFunc(q.premultiplied ? GL_ONE : GL_SRC_ALPHA,
+                    GL_ONE_MINUS_SRC_ALPHA);
     }
     else
         glDisable(GL_BLEND);
@@ -285,6 +316,34 @@ void drawMesh(const EyeMatrices& m, const irr::core::matrix4& model,
 }   // drawMesh
 
 // ----------------------------------------------------------------------------
+void resetViewport(unsigned w, unsigned h)
+{
+    irr::video::IVideoDriver* d = irr_driver->getVideoDriver();
+    d->setViewPort(irr::core::recti(0, 0, 1, 1));      // defeat the cache
+    d->setViewPort(irr::core::recti(0, 0, w, h));
+    glViewport(0, 0, w, h);
+    glDisable(GL_SCISSOR_TEST);
+}   // resetViewport
+
+// ----------------------------------------------------------------------------
+void drawVignette(float cx, float cy, float inner, float outer, float strength)
+{
+    ensureInit();
+    glUseProgram(s_vignette.id);
+    glBindVertexArray(s_vao);
+    glUniform2f(glGetUniformLocation(s_vignette.id, "u_center"), cx, cy);
+    glUniform3f(glGetUniformLocation(s_vignette.id, "u_params"), inner, outer,
+                strength);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDisable(GL_BLEND);
+}   // drawVignette
+
+// ----------------------------------------------------------------------------
 void restoreState()
 {
     glBindVertexArray(0);
@@ -310,6 +369,7 @@ void shutdown()
     glDeleteProgram(s_quad.id);
     glDeleteProgram(s_depth.id);
     glDeleteProgram(s_mesh.id);
+    glDeleteProgram(s_vignette.id);
     s_vao = 0;
 }   // shutdown
 

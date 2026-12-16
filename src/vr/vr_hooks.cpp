@@ -16,18 +16,47 @@
 #include "vr/vr_hooks.hpp"
 
 #include "config/user_config.hpp"
+#include "karts/abstract_kart.hpp"
+#include "modes/world.hpp"
+#include "vr/vr_audio.hpp"
+#include "vr/vr_camera.hpp"
 #include "vr/vr_input.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_ui_quad.hpp"
 #include "graphics/irr_driver.hpp"
+#include "guiengine/engine.hpp"
+#include "guiengine/widget.hpp"
+#include "utils/string_utils.hpp"
+
+#include <ICursorControl.h>
+#include <IrrlichtDevice.h>
 #include "utils/log.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
 
 namespace VR
 {
+// ----------------------------------------------------------------------------
+/** New defaults must also reach existing configs, once. */
+static void migrateConfig()
+{
+    if (UserConfigParams::m_vr_config_version >= 2)
+        return;
+    UserConfigParams::m_vr_mirror = true;
+    UserConfigParams::m_vr_hud_mode = 0;
+    if (std::fabs((float)UserConfigParams::m_vr_wheel_lock - 120.0f) < 0.5f)
+        UserConfigParams::m_vr_wheel_lock = 125.0f;
+    UserConfigParams::m_vr_config_version = 2;
+}   // migrateConfig
+
 // ----------------------------------------------------------------------------
 bool init(bool force, bool simulate)
 {
@@ -41,19 +70,79 @@ bool init(bool force, bool simulate)
     // The virtual VR gamepad must exist before STK assigns devices to the
     // first player (menus' solo auto-join and the quick-start options).
     if (ok)
+    {
+        migrateConfig();
         VRInput::create();
+    }
     return ok;
 }   // init
 
 // ----------------------------------------------------------------------------
+void releaseAudio()
+{
+    Audio::shutdown();
+}
+
+// ----------------------------------------------------------------------------
 void shutdown()
 {
+    Audio::shutdown();
     VRInput::destroy();
     VRManager::destroy();
 }
 
 // ----------------------------------------------------------------------------
 bool isActive() { return VRManager::isActive(); }
+
+// ----------------------------------------------------------------------------
+/** --vr-sim developer aid: STK_VR_SIM_CLICK="970:855,tab_vr" clicks those
+ *  positions / widgets one after another (one every second and a half) with real mouse
+ *  events, the same path the laser pointer uses. */
+static void simClicks()
+{
+    static const char* env = getenv("STK_VR_SIM_CLICK");
+    if (!env)
+        return;
+    static std::vector<std::string> ids = StringUtils::split(std::string(env), ',');
+    static size_t next = 0;
+    static int frames = 0;
+    if (next >= ids.size() || ++frames < 90)
+        return;
+    // "x:y" clicks a window position, anything else a widget by id
+    int x = 0, y = 0;
+    const bool position = sscanf(ids[next].c_str(), "%d:%d", &x, &y) == 2;
+    if (position && !UIQuad::isMenuVisible())
+    {
+        frames = 0;             // positions are only clicked in menus
+        return;
+    }
+    if (!position)
+    {
+        GUIEngine::Widget* w = GUIEngine::getWidget(ids[next].c_str());
+        if (!w || !w->isVisible() || w->m_w <= 0 || w->m_x < 0)
+            return;
+        x = w->m_x + w->m_w / 2;
+        y = w->m_y + w->m_h / 2;
+    }
+    frames = 0;
+    Log::info("VR", "sim click on '%s' at %d,%d", ids[next].c_str(), x, y);
+    irr::SEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.EventType = irr::EET_MOUSE_INPUT_EVENT;
+    ev.MouseInput.X = x;
+    ev.MouseInput.Y = y;
+    irr_driver->getDevice()->getCursorControl()->setPosition(ev.MouseInput.X,
+                                                            ev.MouseInput.Y);
+    const irr::EMOUSE_INPUT_EVENT steps[3] = { irr::EMIE_MOUSE_MOVED,
+        irr::EMIE_LMOUSE_PRESSED_DOWN, irr::EMIE_LMOUSE_LEFT_UP };
+    for (int i = 0; i < 3; i++)
+    {
+        ev.MouseInput.Event = steps[i];
+        ev.MouseInput.ButtonStates = i == 1 ? irr::EMBSM_LEFT : 0;
+        irr_driver->getDevice()->postEventFromUser(ev);
+    }
+    next++;
+}   // simClicks
 
 // ----------------------------------------------------------------------------
 void beginFrame()
@@ -70,11 +159,20 @@ void beginFrame()
     float dt = last_ms ? (float)(now - last_ms) / 1000.0f : 0.016f;
     last_ms = now;
     dt = std::max(0.001f, std::min(0.1f, dt));
+    if (vr->isSim())
+        simClicks();
     if (vr->isFrameActive())
     {
         VRInput::create();
         VRInput::get()->update(dt);
     }
+    // Wind and bubble muffling: only while actually driving.
+    const AbstractKart* kart = NULL;
+    if (World::getWorld() && !UIQuad::isMenuVisible() && VRCamera::get())
+        kart = VRCamera::get()->getKart();
+    if (kart && kart->hasFinishedRace())
+        kart = NULL;
+    Audio::update(dt, kart);
 }   // beginFrame
 
 // ----------------------------------------------------------------------------

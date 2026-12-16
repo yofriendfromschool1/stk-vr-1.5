@@ -570,6 +570,13 @@ irr::core::matrix4 VRManager::getProjection(int eye, float zn, float zf) const
 }   // getProjection
 
 // ----------------------------------------------------------------------------
+float rigScale()
+{
+    return 1.0f / std::max(0.5f, std::min(2.0f,
+                           (float)UserConfigParams::m_vr_world_scale));
+}   // rigScale
+
+// ----------------------------------------------------------------------------
 Pose VRManager::toSeatSpace(const Pose& t) const
 {
     const float c = cosf(m_recenter_yaw), s = sinf(m_recenter_yaw);
@@ -580,7 +587,7 @@ Pose VRManager::toSeatSpace(const Pose& t) const
                                     v.X * s + v.Z * c);
     };
     Pose o;
-    o.pos = rot(t.pos - m_recenter_pos);
+    o.pos = rot(t.pos - m_recenter_pos) * rigScale();
     o.right = rot(t.right);
     o.up = rot(t.up);
     o.fwd = rot(t.fwd);
@@ -631,6 +638,7 @@ bool VRManager::presentFlatGUI(unsigned width, unsigned height)
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_draw);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glDisable(GL_SCISSOR_TEST);       // it would clip the blit
     glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_read);
@@ -791,8 +799,13 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     }
     // The shot counts frames that actually showed the stereo race view, so
-    // it does not depend on how long the track took to load.
-    if (m_eyes_rendered && compose_eyes)
+    // it does not depend on how long the track took to load. With
+    // STK_VR_SIM_SHOT_MENU set it also counts menu frames (the window then
+    // holds exactly what the floating GUI quad shows).
+    // STK_VR_SIM_SHOT_MENU=all counts every frame, race or not.
+    static const char* menu_shot = getenv("STK_VR_SIM_SHOT_MENU");
+    static const bool all = menu_shot && strcmp(menu_shot, "all") == 0;
+    if (all || (m_eyes_rendered && (compose_eyes || menu_shot != NULL)))
         m_sim_stereo_frames++;
     if (m_sim_shot_frame > 0 && m_sim_stereo_frames == m_sim_shot_frame)
         saveShot(win_w, win_h);

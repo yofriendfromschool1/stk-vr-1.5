@@ -61,6 +61,7 @@ using namespace irr;
 #include "utils/constants.hpp"
 #include "utils/string_utils.hpp"
 #include "utils/translation.hpp"
+#include "vr/vr_hooks.hpp"
 
 #include <algorithm>
 
@@ -82,6 +83,11 @@ RaceGUI::RaceGUI()
                                irr_driver->getDevice()->supportsTouchDevice()) ||
                                UserConfigParams::m_multitouch_active > 1;
     
+    // In a headset there is no touchscreen, and the touch GUI would replace
+    // the item, speed and rank widgets of the cockpit dashboard.
+    if (VR::isActive())
+        multitouch_enabled = false;
+
     if (multitouch_enabled && UserConfigParams::m_multitouch_draw_gui &&
         RaceManager::get()->getNumLocalPlayers() == 1)
     {

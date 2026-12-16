@@ -28,7 +28,10 @@ namespace VR
  *  renderer hook small. */
 namespace Stereo
 {
-    /** Eye resolution; used to size STK's render targets at world load. */
+/** See GL::resetViewport. */
+void resetViewport(unsigned w, unsigned h);
+
+/** Eye resolution; used to size STK's render targets at world load. */
     bool targetSize(unsigned& w, unsigned& h);
     /** True when this frame can be rendered in stereo: the headset is
      *  displaying, one local player, a kart to sit in, not loading. */

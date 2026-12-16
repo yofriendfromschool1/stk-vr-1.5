@@ -22,6 +22,8 @@
                         I18N="Section in the settings menu" text="Players"/>
                 <icon-button id="tab_controls" width="128" height="128" icon="gui/icons/options_input.png"
                         I18N="Section in the settings menu" text="Controls"/>
+                <icon-button id="tab_vr" width="128" height="128" icon="gui/icons/options_display.png"
+                        I18N="Section in the settings menu" text="VR"/>
                 <icon-button id="tab_language" width="128" height="128" icon="gui/icons/options_language.png"
                         I18N="Section in the settings menu" text="Language"/>
             </vertical-tabs>

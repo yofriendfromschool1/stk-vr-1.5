@@ -16,6 +16,7 @@
 #include "vr/vr_avatar.hpp"
 
 #include "graphics/sp/sp_mesh.hpp"
+#include "graphics/sp/sp_mesh_buffer.hpp"
 #include "graphics/sp/sp_mesh_node.hpp"
 #include "karts/abstract_kart.hpp"
 #include "karts/kart_model.hpp"
@@ -41,45 +42,12 @@ VRAvatar* VRAvatar::s_instance = NULL;
 namespace
 {
 const float EPS_SCALE = 1e-4f;
-/** Controller distance from the shoulder (m) at which the cartoon arm is
- *  fully extended; closer hands fold the arm a little (never below 70%). */
-const float ARM_EXTEND_DIST = 0.30f;
 const float LEAN_MAX = 0.04f;
-
-std::string lower(const std::string& s)
-{
-    std::string o = s;
-    for (char& c : o) c = (char)tolower((unsigned char)c);
-    return o;
-}
-
-/** -1 = left, +1 = right, 0 = unknown: "Arm1.R", "Hand-L", "Bras-1R" ... */
-int sideOf(const std::string& name)
-{
-    const std::string n = lower(name);
-    if (n.find("left") != std::string::npos) return -1;
-    if (n.find("right") != std::string::npos) return 1;
-    if (n.size() < 2) return 0;
-    const char last = n[n.size() - 1], prev = n[n.size() - 2];
-    const bool sep = prev == '.' || prev == '-' || prev == '_' || isdigit((unsigned char)prev);
-    if (!sep) return 0;
-    return last == 'l' ? -1 : (last == 'r' ? 1 : 0);
-}
-
-bool armLike(const std::string& name)
-{
-    const std::string n = lower(name);
-    for (const char* t : { "arm", "bras", "flipper", "wing", "shoulder", "elbow" })
-        if (n.find(t) != std::string::npos && n.find("armature") == std::string::npos)
-            return true;
-    return false;
-}
-
-bool handLike(const std::string& name)
-{
-    const std::string n = lower(name);
-    return n.find("hand") != std::string::npos || n.find("wrist") != std::string::npos;
-}
+/** An arm never folds below this fraction of its length (cartoon arms turn
+ *  inside out when a controller is held close to the shoulder). */
+const float MIN_REACH = 0.70f;
+/** The hand may turn this far (radians) towards the controller direction. */
+const float MAX_WRIST = 1.0f;
 
 /** World-space rotation by `angle` about `axis` through `pivot`. Irrlicht
  *  matrices are column-vector style: M(v) = R v + t, stored column-major. */
@@ -132,6 +100,22 @@ matrix4 aimRotation(const vector3df& pivot, vector3df a, vector3df b)
 
 vector3df translationOf(const matrix4& m) { return m.getTranslation(); }
 
+/** Aim rotation limited to `max_angle`. */
+matrix4 aimLimited(const vector3df& pivot, vector3df a, vector3df b,
+                   float max_angle)
+{
+    if (a.getLengthSQ() < 1e-10f || b.getLengthSQ() < 1e-10f)
+        return matrix4();
+    a.normalize();
+    b.normalize();
+    const vector3df axis = a.crossProduct(b);
+    const float sin_a = axis.getLength();
+    if (sin_a < 1e-6f)
+        return matrix4();
+    return rotationAbout(pivot, axis, std::min(max_angle,
+                                    atan2f(sin_a, a.dotProduct(b))));
+}
+
 /** Analytic two bone solve. Returns the elbow position. */
 vector3df solveElbow(const vector3df& S, const vector3df& T, float l1, float l2,
                      const vector3df& pole)
@@ -172,21 +156,33 @@ void VRAvatar::detach()
         m_node->setPoseModifier(nullptr);
     m_node = NULL;
     m_kart = NULL;
-    m_scanned = false;
-    m_rigged = m_has_arms = false;
-    m_head = -1;
-    m_head_subtree.clear();
-    m_steer_name.clear();
-    for (Limb& l : m_limbs)
-        l = Limb();
-    m_logged_anchor = false;
+    m_scanned = m_driver = false;
+    m_rig = Rig::Result();
+    m_wheel_found = false;
+    m_anchor_latched = false;
+    for (Target& t : m_targets)
+        t = Target();
 }   // detach
+
+// ----------------------------------------------------------------------------
+/** Constant transform from the driver mesh to kart-local space, which is the
+ *  cockpit space used by the wheel, HUD and hands. */
+bool VRAvatar::meshToKart(matrix4& out) const
+{
+    if (!m_node || !m_kart || !m_kart->getNode())
+        return false;
+    matrix4 inv_kart;
+    if (!m_kart->getNode()->getAbsoluteTransformation().getInverse(inv_kart))
+        return false;
+    out = inv_kart * m_node->getAbsoluteTransformation();
+    return true;
+}   // meshToKart
 
 // ----------------------------------------------------------------------------
 void VRAvatar::scan()
 {
     m_scanned = true;
-    m_rigged = m_has_arms = false;
+    m_driver = false;
     if (!m_kart)
         return;
     KartModel* model = const_cast<AbstractKart*>(m_kart)->getKartModel();
@@ -197,114 +193,121 @@ void VRAvatar::scan()
     m_ident = m_kart->getIdent();
     std::vector<GE::Armature>& arms = m_node->getSPM()->getArmatures();
     const bool dump = getenv("STK_VR_DUMP_BONES") != NULL;
-    // visual steering wheel (any armature): anchor for the virtual wheel
-    for (GE::Armature& a : arms)
-        for (const std::string& n : a.m_joint_names)
-        {
-            const std::string l = lower(n);
-            if (m_steer_name.empty() && (l.find("steer") != std::string::npos ||
-                l.find("volant") != std::string::npos))
-                m_steer_name = n;
-        }
     m_hide_head = getenv("STK_VR_SHOW_HEAD") == NULL;
 
-    // Use the armature that holds the driver (has a head or arm bones).
-    int best = -1;
-    for (unsigned a = 0; a < arms.size() && best < 0; a++)
+    // Classify every armature; the driver is the one with a head or arms.
+    int best = -1, best_score = 0;
+    for (unsigned a = 0; a < arms.size(); a++)
     {
-        for (unsigned i = 0; i < arms[a].m_joint_used; i++)
+        const GE::Armature& arm = arms[a];
+        std::vector<Rig::Bone> bones(arm.m_joint_names.size());
+        for (unsigned i = 0; i < bones.size(); i++)
         {
-            const std::string n = lower(arms[a].m_joint_names[i]);
-            if (n == "head" || handLike(n))
+            bones[i].name = arm.m_joint_names[i];
+            bones[i].parent = arm.m_parent_infos[i];
+            matrix4 bind;      // the file stores the inverse bind matrices
+            if (arm.m_joint_matrices[i].getInverse(bind))
             {
-                best = (int)a;
-                break;
+                const vector3df p = bind.getTranslation();
+                bones[i].x = p.X;
+                bones[i].y = p.Y;
+                bones[i].z = p.Z;
             }
+            if (dump)
+                Log::info("VRAvatar", "[%s] armature %u joint %u '%s' parent %d",
+                          m_ident.c_str(), a, i, bones[i].name.c_str(),
+                          bones[i].parent);
+        }
+        const Rig::Result r = Rig::analyze(bones, (int)arm.m_joint_used);
+        const int score = (r.head >= 0 ? 2 : 0) + (r.arm[0].valid() ? 1 : 0) +
+                          (r.arm[1].valid() ? 1 : 0);
+        if (score > best_score)
+        {
+            best = (int)a;
+            best_score = score;
+            m_rig = r;
         }
     }
+    findWheel();
     if (best < 0)
-        return;     // characterless kart: procedural hands, nothing to hide
+    {
+        Log::info("VRAvatar", "Kart '%s' has no driver rig: using gloves",
+                  m_ident.c_str());
+        return;
+    }
     m_armature_index = (unsigned)best;
-    GE::Armature& arm = arms[best];
-    const int count = (int)arm.m_joint_used;
-
-    if (dump)
-        for (int i = 0; i < count; i++)
-            Log::info("VRAvatar", "[%s] joint %d '%s' parent %d", m_ident.c_str(),
-                      i, arm.m_joint_names[i].c_str(), arm.m_parent_infos[i]);
-
-    auto isDescendant = [&](int j, int ancestor)
-    {
-        for (int p = arm.m_parent_infos[j], guard = 0; p >= 0 && guard < 64;
-             p = arm.m_parent_infos[p], guard++)
-            if (p == ancestor)
-                return true;
-        return false;
-    };
-    auto depthAmongArms = [&](int j, int side)
-    {
-        int depth = 0;
-        for (int p = arm.m_parent_infos[j], guard = 0; p >= 0 && guard < 64;
-             p = arm.m_parent_infos[p], guard++)
-            if (armLike(arm.m_joint_names[p]) && sideOf(arm.m_joint_names[p]) == side)
-                depth++;
-        return depth;
-    };
-
-    // ---- head --------------------------------------------------------------
-    for (int i = 0; i < count; i++)
-    {
-        const std::string n = lower(arm.m_joint_names[i]);
-        if (n.find("head") != std::string::npos &&
-            n.find("light") == std::string::npos)
-        {
-            m_head = i;
-            break;
-        }
-    }
-    if (m_head >= 0)
-    {
-        m_rigged = true;
-        for (int i = 0; i < count; i++)
-            if (i == m_head || isDescendant(i, m_head))
-                m_head_subtree.push_back(i);
-    }
-
-    // ---- arms ----------------------------------------------------------------
-    for (int sidx = 0; sidx < NUM_HANDS; sidx++)
-    {
-        const int side = sidx == HAND_LEFT ? -1 : 1;
-        Limb& limb = m_limbs[sidx];
-        for (int i = 0; i < count; i++)
-        {
-            const std::string& n = arm.m_joint_names[i];
-            if (sideOf(n) != side)
-                continue;
-            if (handLike(n))
-                limb.hand = i;
-            else if (armLike(n))
-            {
-                (depthAmongArms(i, side) == 0 ? limb.upper : limb.lower).push_back(i);
-            }
-        }
-    }
-    m_has_arms = m_limbs[0].valid() && m_limbs[1].valid();
-    Log::info("VRAvatar", "Kart '%s': head bone %s, arm bones %s",
-                  m_ident.c_str(), m_rigged ? arm.m_joint_names[m_head].c_str() : "none",
-                  m_has_arms ? "found" : "missing (procedural hands)");
+    m_driver = true;
+    const GE::Armature& arm = arms[best];
+    auto name = [&](int i)
+    { return i < 0 ? std::string("-") : arm.m_joint_names[i]; };
+    Log::info("VRAvatar", "Kart '%s': head %s, left arm %s/%s/%s, right arm "
+              "%s/%s/%s", m_ident.c_str(), name(m_rig.head).c_str(),
+              name(m_rig.arm[0].shoulder).c_str(), name(m_rig.arm[0].elbow).c_str(),
+              name(m_rig.arm[0].wrist).c_str(), name(m_rig.arm[1].shoulder).c_str(),
+              name(m_rig.arm[1].elbow).c_str(), name(m_rig.arm[1].wrist).c_str());
 
     m_node->setPoseModifier([this](GE::Armature& a) { onPose(a); });
 }   // scan
 
 // ----------------------------------------------------------------------------
-bool VRAvatar::getSteeringWheel(vector3df& center_world) const
+/** The visible steering wheel: centroid and radius of the vertices skinned to
+ *  the model's "Steer" / "steering" / "Volant" bone (in any armature). */
+void VRAvatar::findWheel()
 {
-    if (!m_node || m_steer_name.empty())
+    m_wheel_found = false;
+    SP::SPMesh* mesh = m_node ? m_node->getSPM() : NULL;
+    matrix4 to_kart;
+    if (!mesh || !meshToKart(to_kart))
+        return;
+    int global = -1, offset = 0;
+    for (const GE::Armature& a : mesh->getArmatures())
+    {
+        for (unsigned i = 0; i < a.m_joint_used && global < 0; i++)
+        {
+            const std::string n = Rig::lower(a.m_joint_names[i]);
+            if (n.find("steer") != std::string::npos ||
+                n.find("volant") != std::string::npos)
+                global = offset + (int)i;
+        }
+        offset += (int)a.m_joint_used;
+    }
+    if (global < 0)
+        return;
+    std::vector<vector3df> pts;
+    for (unsigned b = 0; b < mesh->getMeshBufferCount(); b++)
+    {
+        SP::SPMeshBuffer* mb = mesh->getSPMeshBuffer(b);
+        const video::S3DVertexSkinnedMesh* v = mb->getSPMVertex();
+        for (unsigned i = 0; i < mb->getVertexCount(); i++)
+            if (v[i].m_joint_idx[0] == global)
+                pts.push_back(v[i].m_position);
+    }
+    if (pts.size() < 8)
+        return;
+    vector3df lo = pts[0], hi = pts[0];
+    for (const vector3df& p : pts)
+    {
+        lo.X = std::min(lo.X, p.X); hi.X = std::max(hi.X, p.X);
+        lo.Y = std::min(lo.Y, p.Y); hi.Y = std::max(hi.Y, p.Y);
+        lo.Z = std::min(lo.Z, p.Z); hi.Z = std::max(hi.Z, p.Z);
+    }
+    vector3df centre = (lo + hi) * 0.5f;
+    to_kart.transformVect(centre);
+    m_wheel_center = centre;
+    m_wheel_radius = 0.5f * (hi.X - lo.X);
+    m_wheel_found = true;
+    Log::info("VRAvatar", "[%s] steering wheel at kart-local (%.2f, %.2f, %.2f) "
+              "radius %.2f", m_ident.c_str(), centre.X, centre.Y, centre.Z,
+              m_wheel_radius);
+}   // findWheel
+
+// ----------------------------------------------------------------------------
+bool VRAvatar::getSteeringWheel(vector3df& center, float& radius) const
+{
+    if (!m_wheel_found)
         return false;
-    scene::IBoneSceneNode* bone = m_node->getJointNode(m_steer_name.c_str());
-    if (!bone)
-        return false;
-    center_world = bone->getAbsoluteTransformation().getTranslation();
+    center = m_wheel_center;
+    radius = m_wheel_radius;
     return true;
 }   // getSteeringWheel
 
@@ -324,15 +327,28 @@ void VRAvatar::update(float dt, const AbstractKart* kart)
     VRCamera* cam = VRCamera::get();
     VRInput* in = VRInput::get();
     VRManager* vr = VRManager::get();
-    if (!cam || !cam->isValid() || !vr)
+    if (!cam || !cam->isValid() || !vr || !m_node || !m_driver)
         return;
+    updateEyeAnchor();
+
+    matrix4 inv_node;
+    if (!m_node->getAbsoluteTransformation().getInverse(inv_node))
+        return;
+    auto toMeshDir = [&](vector3df d)
+    {
+        inv_node.rotateVect(d);
+        d.normalize();
+        return d;
+    };
 
     // Torso: shoulders drift a little with the head (seat relative).
     Pose head = vr->getSeatRelativeHead();
     vector3df lean(head.pos.X * 0.35f, 0.0f, head.pos.Z * 0.25f);
     lean.X = std::max(-LEAN_MAX, std::min(LEAN_MAX, lean.X));
     lean.Z = std::max(-LEAN_MAX, std::min(LEAN_MAX, lean.Z));
-    m_lean_world = cam->cockpitDirToWorld(lean);
+    lean = cam->cockpitDirToWorld(lean);
+    inv_node.rotateVect(lean);
+    m_lean = lean;
 
     for (int s = 0; s < NUM_HANDS; s++)
     {
@@ -341,56 +357,59 @@ void VRAvatar::update(float dt, const AbstractKart* kart)
         if (!in || !in->hand(s).tracked)
             continue;
         const HandState& h = in->hand(s);
-        Pose w = cam->seatToWorld(h.seat);
+        const Pose w = cam->seatToWorld(h.seat);
         t.valid = true;
         t.pos = w.pos;
-        t.fwd = w.fwd;
-        t.up = w.up;
-        t.right = w.right;
+        inv_node.transformVect(t.pos);
+        t.fwd = toMeshDir(w.fwd);
+        t.up = toMeshDir(w.up);
+        const float side = s == HAND_LEFT ? -1.0f : 1.0f;
+        t.pole = toMeshDir(cam->cockpitDirToWorld(
+                               vector3df(side * 0.7f, -0.7f, 0.0f)));
         // roll of the controller about its pointing axis, vs. world up
         t.roll = atan2f(w.right.dotProduct(vector3df(0, 1, 0)),
                         w.up.dotProduct(vector3df(0, 1, 0)));
-        const float side_sign = s == HAND_LEFT ? -1.0f : 1.0f;
-        t.pole = cam->cockpitDirToWorld(vector3df(side_sign * 0.7f, -0.7f, 0.0f));
         for (int f = 0; f < 5; f++)
             t.curl[f] = h.curl[f];
     }
-    updateEyeAnchor();
+    // STK skinned the driver during OnAnimate, before these targets existed:
+    // skin it again now so the arms show this frame's controller poses.
+    m_node->getMeshForCurrentFrame();
 }   // update
 
 // ----------------------------------------------------------------------------
-/** With a rigged driver the eyes sit where the character's head is. */
+/** With a rigged driver the eyes sit where the character's head is. Latched
+ *  once per kart so head animations never move the player's view. */
 void VRAvatar::updateEyeAnchor()
 {
     VRCamera* cam = VRCamera::get();
-    if (!m_node || m_head < 0 || !cam)
+    if (!m_node || m_rig.head < 0 || !cam)
         return;
-    GE::Armature& arm = m_node->getSPM()->getArmatures()[m_armature_index];
-    scene::IBoneSceneNode* bone =
-        m_node->getJointNode(arm.m_joint_names[m_head].c_str());
-    if (!bone)
-        return;
-    const vector3df p = bone->getAbsoluteTransformation().getTranslation();
-    const vector3df rel = p - cam->getOrigin();
-    vector3df local(rel.dotProduct(cam->cockpitRight()),
-                    rel.dotProduct(cam->cockpitUp()),
-                    rel.dotProduct(cam->cockpitForward()));
-    // The head bone starts at the neck: lift to eye level.
-    local.Y += cam->getKartHeight() * 0.12f;
-    const float h = cam->getKartHeight(), len = cam->getKartLength();
-    const bool sane = local.Y > std::max(0.3f, h * 0.3f) && local.Y < std::max(1.2f, h * 1.6f) &&
-                      fabsf(local.X) < 0.5f * cam->getKartWidth() + 0.2f &&
-                      fabsf(local.Z) < len;
-    if (!m_logged_anchor)
+    if (!m_anchor_latched)
     {
-        m_logged_anchor = true;
-        Log::info("VRAvatar", "[%s] head bone at kart-local (%.2f, %.2f, %.2f), "
-                  "kart %.2fx%.2fx%.2f -> eye anchor %s", m_ident.c_str(),
-                  local.X, local.Y, local.Z, cam->getKartWidth(), h, len,
-                  sane ? "taken from the head" : "default (head bone implausible)");
+        GE::Armature& arm = m_node->getSPM()->getArmatures()[m_armature_index];
+        scene::IBoneSceneNode* bone =
+            m_node->getJointNode(arm.m_joint_names[m_rig.head].c_str());
+        matrix4 inv_kart;
+        if (!bone || !m_kart->getNode() ||
+            !m_kart->getNode()->getAbsoluteTransformation().getInverse(inv_kart))
+            return;
+        vector3df local = bone->getAbsoluteTransformation().getTranslation();
+        inv_kart.transformVect(local);
+        // The head bone starts at the neck: lift to eye level.
+        local.Y += cam->getKartHeight() * 0.12f;
+        const float h = cam->getKartHeight(), len = cam->getKartLength();
+        const bool sane = local.Y > std::max(0.3f, h * 0.3f) &&
+                          local.Y < std::max(1.2f, h * 1.6f) &&
+                          fabsf(local.X) < 0.5f * cam->getKartWidth() + 0.2f &&
+                          fabsf(local.Z) < len;
+        m_anchor_latched = true;
+        m_anchor = sane ? local : cam->getEyeAnchorLocal();
+        Log::info("VRAvatar", "[%s] head bone at kart-local (%.2f, %.2f, %.2f)"
+                  " -> eye anchor %s", m_ident.c_str(), local.X, local.Y,
+                  local.Z, sane ? "taken from the head" : "default");
     }
-    if (sane)
-        cam->setEyeAnchor(local);
+    cam->setEyeAnchor(m_anchor);
 }   // updateEyeAnchor
 
 // ----------------------------------------------------------------------------
@@ -398,93 +417,161 @@ void VRAvatar::onPose(GE::Armature& arm)
 {
     if (!m_node || &arm != &m_node->getSPM()->getArmatures()[m_armature_index])
         return;
-    matrix4 inv_node;
-    m_node->getAbsoluteTransformation().getInverse(inv_node);
 
-    // 1. Seated upper body: arms follow the controllers.
+    // 1. Seated upper body: the character's arms follow the controllers.
     static const bool no_ik = getenv("STK_VR_NO_IK") != NULL;
-    if (m_has_arms && !no_ik)
+    if (!no_ik)
         for (int s = 0; s < NUM_HANDS; s++)
-            if (m_targets[s].valid)
-                solveLimb(arm, s, inv_node);
+            if (m_targets[s].valid && m_rig.arm[s].valid())
+            {
+                solveArm(arm, s);
+                curlFingers(arm, s);
+            }
 
-    // 2. Hide the driver's head (and everything attached to it) in the
-    //    first-person view: collapse it to its pivot.
-    if (m_hide_head && m_head >= 0)
+    // 2. Hide the driver's head (and everything on it) in the first-person
+    //    view: collapse it to its pivot.
+    if (m_hide_head && m_rig.head >= 0)
     {
-        const vector3df pivot = translationOf(arm.m_world_matrices[m_head].first);
+        const vector3df pivot =
+            translationOf(arm.m_world_matrices[m_rig.head].first);
         matrix4 collapse;
         collapse.setScale(vector3df(EPS_SCALE, EPS_SCALE, EPS_SCALE));
         matrix4 to_pivot, from_pivot;
         to_pivot.setTranslation(pivot);
         from_pivot.setTranslation(-pivot);
         const matrix4 shrink = to_pivot * collapse * from_pivot;
-        for (int j : m_head_subtree)
-            arm.m_world_matrices[j].first = shrink * arm.m_world_matrices[j].first;
+        for (int j : m_rig.head_parts)
+            arm.m_world_matrices[j].first =
+                shrink * arm.m_world_matrices[j].first;
     }
 }   // onPose
 
 // ----------------------------------------------------------------------------
-void VRAvatar::solveLimb(GE::Armature& arm, int side, const matrix4& inv_node)
+void VRAvatar::solveArm(GE::Armature& arm, int side)
 {
-    const Limb& limb = m_limbs[side];
+    const Rig::Arm& a = m_rig.arm[side];
     const Target& tgt = m_targets[side];
     auto W = [&](int j) -> matrix4& { return arm.m_world_matrices[j].first; };
 
-    // shoulders follow the head lean
     matrix4 lean;
-    {
-        vector3df l = m_lean_world;
-        inv_node.rotateVect(l);
-        lean.setTranslation(l);
-    }
-    for (int j : limb.upper) W(j) = lean * W(j);
-    for (int j : limb.lower) W(j) = lean * W(j);
-    W(limb.hand) = lean * W(limb.hand);
+    lean.setTranslation(m_lean);
+    for (const std::vector<int>* part : { &a.upper, &a.lower, &a.hand })
+        for (int j : *part)
+            W(j) = lean * W(j);
 
-    const vector3df S = translationOf(W(limb.upper[0]));
-    const vector3df E = translationOf(W(limb.lower[0]));
-    const vector3df H = translationOf(W(limb.hand));
+    const vector3df S = translationOf(W(a.shoulder));
+    const bool has_elbow = a.elbow >= 0;
+    const vector3df E = has_elbow ? translationOf(W(a.elbow)) : S;
+    vector3df H;
+    if (a.wrist >= 0)
+        H = translationOf(W(a.wrist));
+    else if (has_elbow)
+        H = E + (E - S) * 0.9f;                       // e.g. a front leg
+    else
+        H = S + vector3df(side == HAND_LEFT ? -0.08f : 0.08f, -0.02f, 0.06f);
+
+    // wrist target: just behind the centre of the palm
+    const vector3df goal = tgt.pos - tgt.fwd * 0.03f;
+    vector3df to_goal = goal - S;
+    const float goal_dist = to_goal.getLength();
+    if (goal_dist < 1e-5f)
+        return;
+    to_goal /= goal_dist;
+
+    matrix4 d1, d2;
     const float l1 = (E - S).getLength(), l2 = (H - E).getLength();
-    if (l1 < 1e-4f || l2 < 1e-4f)
+    if (!has_elbow || l1 < 1e-4f || l2 < 1e-4f)
+    {
+        d1 = aimRotation(S, H - S, goal - S);         // one segment: just aim
+        for (const std::vector<int>* part : { &a.upper, &a.lower, &a.hand })
+            for (int j : *part)
+                W(j) = d1 * W(j);
         return;
+    }
+    const float reach = l1 + l2;
+    const float dist = std::max(MIN_REACH * reach,
+                                std::min(0.999f * reach, goal_dist));
+    const vector3df T = S + to_goal * dist;
+    const vector3df E_new = solveElbow(S, T, l1, l2, tgt.pole);
 
-    // controller in mesh space; direction + proportional reach
-    vector3df ctrl = tgt.pos;
-    inv_node.transformVect(ctrl);
-    vector3df pole = tgt.pole;
-    inv_node.rotateVect(pole);
-    vector3df to_ctrl = ctrl - S;
-    const float real_dist = to_ctrl.getLength();
-    if (real_dist < 1e-5f)
-        return;
-    // mesh space may be scaled relative to the world: use the node scale
-    const float ratio = std::max(0.7f, std::min(1.0f, real_dist / ARM_EXTEND_DIST));
-    const vector3df T = S + (to_ctrl / real_dist) * (ratio * (l1 + l2) * 0.98f);
-
-    const vector3df E_new = solveElbow(S, T, l1, l2, pole);
-    static int dbg = 0;
-    if (getenv("STK_VR_DEBUG_IK") && dbg++ < 4)
-        Log::info("VRAvatar", "side %d S(%.3f %.3f %.3f) E(%.3f %.3f %.3f) H(%.3f %.3f %.3f) "
-            "l1 %.3f l2 %.3f ctrl(%.3f %.3f %.3f) T(%.3f %.3f %.3f) E'(%.3f %.3f %.3f)",
-            side, S.X, S.Y, S.Z, E.X, E.Y, E.Z, H.X, H.Y, H.Z, l1, l2,
-            ctrl.X, ctrl.Y, ctrl.Z, T.X, T.Y, T.Z, E_new.X, E_new.Y, E_new.Z);
-    // upper segment: swing the elbow into place
-    const matrix4 d1 = aimRotation(S, E - S, E_new - S);
-    // forearm follows, then swings the hand to the target
+    d1 = aimRotation(S, E - S, E_new - S);            // swing the elbow
     vector3df E1 = E, H1 = H;
     d1.transformVect(E1);
     d1.transformVect(H1);
-    const matrix4 d2 = aimRotation(E1, H1 - E1, T - E1);
+    d2 = aimRotation(E1, H1 - E1, T - E1);            // then the forearm
     vector3df H2 = H1;
     d2.transformVect(H2);
-    // wrist roll from the controller roll about the forearm axis
-    const matrix4 d3 = rotationAbout(H2, T - E1, tgt.roll * 0.6f);
 
-    for (int j : limb.upper) W(j) = d1 * W(j);
-    for (int j : limb.lower) W(j) = d2 * d1 * W(j);
-    W(limb.hand) = d3 * d2 * d1 * W(limb.hand);
-}   // solveLimb
+    static int dbg = 0;
+    if (getenv("STK_VR_DEBUG_IK") && (dbg++ % 200) < 2 && dbg < 3000)
+        Log::info("VRAvatar", "side %d S(%.3f %.3f %.3f) l1 %.3f l2 %.3f goal %.3f "
+                  "reached(%.3f %.3f %.3f) target(%.3f %.3f %.3f)", side, S.X, S.Y, S.Z, l1, l2,
+                  goal_dist, H2.X, H2.Y, H2.Z, goal.X, goal.Y, goal.Z);
+
+    // hand: turn towards the controller (only known for rigs with fingers),
+    // and roll with it about the forearm
+    matrix4 d3 = rotationAbout(H2, T - E1, tgt.roll * 0.6f);
+    const matrix4 to_here = d2 * d1;
+    vector3df fingers(0, 0, 0);
+    int count = 0;
+    for (int j : a.hand)
+        if (j != a.wrist)
+        {
+            vector3df p = translationOf(W(j));
+            to_here.transformVect(p);
+            fingers += p;
+            count++;
+        }
+    if (count > 0)
+        d3 = aimLimited(H2, fingers / (float)count - H2, tgt.fwd, MAX_WRIST) * d3;
+
+    for (int j : a.upper) W(j) = d1 * W(j);
+    for (int j : a.lower) W(j) = to_here * W(j);
+    for (int j : a.hand)  W(j) = d3 * to_here * W(j);
+}   // solveArm
+
+// ----------------------------------------------------------------------------
+/** Grip and trigger curl the character's finger bones (rigs that have them).
+ *  The animated pose already holds a wheel, so half travel means "as is". */
+void VRAvatar::curlFingers(GE::Armature& arm, int side)
+{
+    const Rig::Arm& a = m_rig.arm[side];
+    const Target& tgt = m_targets[side];
+    if (a.wrist < 0)
+        return;
+    auto W = [&](int j) -> matrix4& { return arm.m_world_matrices[j].first; };
+
+    bool has_middle = false;
+    for (int j : a.hand)
+        has_middle |= Rig::fingerOf(arm.m_joint_names[j]) == Rig::MIDDLE;
+
+    for (int f = 0; f < 5; f++)
+    {
+        std::vector<int> chain;          // already ordered root first
+        for (int j : a.hand)
+            if (j != a.wrist && Rig::fingerOf(arm.m_joint_names[j]) == f)
+                chain.push_back(j);
+        if (chain.empty())
+            continue;
+        float curl = tgt.curl[f];
+        if (f == Rig::INDEX && !has_middle)
+            curl = std::max(curl, tgt.curl[Rig::MIDDLE]);    // mitten hands
+        const float angle = (curl - 0.5f) * 1.0f;
+        const vector3df wrist = translationOf(W(a.wrist));
+        for (size_t k = 0; k < chain.size(); k++)
+        {
+            const vector3df joint = translationOf(W(chain[k]));
+            vector3df dir = k + 1 < chain.size() ?
+                translationOf(W(chain[k + 1])) - joint : joint - wrist;
+            const vector3df axis = dir.crossProduct(-tgt.up);
+            if (axis.getLengthSQ() < 1e-10f)
+                continue;
+            const matrix4 r = rotationAbout(joint, axis, angle);
+            for (size_t n = k; n < chain.size(); n++)
+                W(chain[n]) = r * W(chain[n]);
+        }
+    }
+}   // curlFingers
 
 
 // ----------------------------------------------------------------------------
@@ -556,11 +643,12 @@ void VRAvatar::drawFallback(const GL::EyeMatrices& m)
 {
     VRCamera* cam = VRCamera::get();
     VRInput* in = VRInput::get();
-    if (!cam || !cam->isValid() || !in || m_has_arms)
-        return;     // rigged arms are animated through the skeleton instead
+    if (!cam || !cam->isValid() || !in || m_driver)
+        return;     // a driver's own arms are animated through the skeleton
 
-    std::vector<MV> verts;
-    std::vector<unsigned short> idx;
+    std::vector<MV> verts, sleeves, cuffs;
+    std::vector<unsigned short> idx, sleeve_idx, cuff_idx;
+    const float k = rigScale();
     for (int s = 0; s < NUM_HANDS; s++)
     {
         const HandState& hs = in->hand(s);
@@ -573,27 +661,27 @@ void VRAvatar::drawFallback(const GL::EyeMatrices& m)
         const vector3df& f = w.fwd;
 
         // palm
-        addBox(verts, idx, w.pos + f * 0.045f, r * 0.040f, u * 0.013f, f * 0.045f);
+        addBox(verts, idx, w.pos + f * 0.047f * k, r * 0.045f * k, u * 0.019f * k, f * 0.047f * k);
         // four fingers, two phalanges each, curling toward the palm (-up)
-        const float lens[2] = { 0.036f, 0.030f };
+        const float lens[2] = { 0.036f * k, 0.030f * k };
         for (int fi = 0; fi < 4; fi++)
         {
             const float c = std::max(0.0f, std::min(1.0f, hs.curl[fi + 1]));
-            vector3df base = w.pos + f * 0.090f + r * (-0.027f + 0.018f * fi);
+            vector3df base = w.pos + (f * 0.090f + r * (-0.027f + 0.018f * fi)) * k;
             float angle = 0.0f;
             for (int seg = 0; seg < 2; seg++)
             {
                 angle += c * (seg == 0 ? 1.15f : 1.35f);
                 const vector3df d = f * cosf(angle) - u * sinf(angle);
                 const vector3df tip = base + d * lens[seg];
-                addSegment(verts, idx, base, tip, 0.0085f, 0.0085f, r);
+                addSegment(verts, idx, base, tip, 0.0095f * k, 0.0095f * k, r);
                 base = tip;
             }
         }
         // thumb on the inner side
         {
             const float c = std::max(0.0f, std::min(1.0f, hs.curl[0]));
-            vector3df base = w.pos + f * 0.025f + r * (-side * 0.040f) + u * 0.004f;
+            vector3df base = w.pos + (f * 0.025f + r * (-side * 0.040f) + u * 0.004f) * k;
             const vector3df dir0 = (f * 0.8f + r * (-side * 0.6f) + u * 0.25f);
             vector3df d0 = dir0;
             d0.normalize();
@@ -603,25 +691,37 @@ void VRAvatar::drawFallback(const GL::EyeMatrices& m)
                 angle += c * 0.8f;
                 vector3df d = d0 * cosf(angle) - u * sinf(angle);
                 d.normalize();
-                const vector3df tip = base + d * (seg == 0 ? 0.034f : 0.028f);
-                addSegment(verts, idx, base, tip, 0.0095f, 0.0095f, u);
+                const vector3df tip = base + d * ((seg == 0 ? 0.034f : 0.028f) * k);
+                addSegment(verts, idx, base, tip, 0.0105f * k, 0.0105f * k, u);
                 base = tip;
             }
         }
-        // wrist, forearm and upper arm from a seated shoulder (2 bone IK)
-        const vector3df wrist = w.pos - f * 0.01f;
-        const Pose sh_seat = [&]() { Pose p; p.pos = vector3df(side * 0.21f, -0.22f, -0.02f); return p; }();
+        // leather cuff, then the racing suit sleeve up to a seated shoulder
+        const vector3df wrist = w.pos - f * (0.01f * k);
+        addSegment(cuffs, cuff_idx, wrist + f * (0.002f * k),
+                   wrist - f * (0.030f * k), 0.028f * k, 0.022f * k, r);
+        Pose sh_seat;
+        sh_seat.pos = vector3df(side * 0.21f, -0.22f, -0.02f) * k;
         const vector3df shoulder = cam->seatToWorld(sh_seat).pos;
         const vector3df pole = cam->cockpitDirToWorld(vector3df(side * 0.6f, -0.8f, -0.3f));
-        const vector3df elbow = solveElbow(shoulder, wrist, 0.30f, 0.27f, pole);
-        addSegment(verts, idx, wrist, elbow, 0.026f, 0.024f, u);
-        addSegment(verts, idx, elbow, shoulder, 0.031f, 0.029f, u);
+        const vector3df elbow = solveElbow(shoulder, wrist, 0.30f * k, 0.27f * k, pole);
+        addSegment(sleeves, sleeve_idx, wrist - f * (0.03f * k), elbow,
+                   0.033f * k, 0.031f * k, u);
+        addSegment(sleeves, sleeve_idx, elbow, shoulder, 0.042f * k, 0.040f * k, u);
     }
-    if (verts.empty())
-        return;
-    static const float glove[3] = { 0.78f, 0.80f, 0.86f };
-    GL::drawMesh(m, matrix4(), verts.data(), (unsigned)verts.size(),
-                 idx.data(), (unsigned)idx.size(), glove);
+    static const float leather[3] = { 0.34f, 0.34f, 0.38f };
+    static const float trim[3]    = { 0.82f, 0.64f, 0.12f };
+    static const float suit[3]    = { 0.62f, 0.09f, 0.08f };
+    auto submit = [&](const std::vector<MV>& v,
+                      const std::vector<unsigned short>& i, const float* rgb)
+    {
+        if (!v.empty())
+            GL::drawMesh(m, matrix4(), v.data(), (unsigned)v.size(), i.data(),
+                         (unsigned)i.size(), rgb);
+    };
+    submit(verts, idx, leather);
+    submit(cuffs, cuff_idx, trim);
+    submit(sleeves, sleeve_idx, suit);
 }   // drawFallback
 
 }   // namespace VR

@@ -42,7 +42,7 @@ struct Row
 core::stringw fmt(float v, const char* suffix, int decimals = 0)
 {
     char buf[64];
-    snprintf(buf, sizeof(buf), decimals ? "%.1f%s" : "%.0f%s", v, suffix);
+    snprintf(buf, sizeof(buf), "%.*f%s", decimals, v, suffix);
     return core::stringw(buf);
 }
 
@@ -112,7 +112,13 @@ const std::vector<Row>& rows()
     r.push_back(floatRow("vr_wheel_dead", UserConfigParams::m_vr_wheel_deadzone,
         0.0f, 15.0f, 1.0f, " deg"));
     r.push_back(floatRow("vr_wheel_lock", UserConfigParams::m_vr_wheel_lock,
-        45.0f, 270.0f, 15.0f, " deg"));
+        45.0f, 270.0f, 5.0f, " deg"));
+    r.push_back(floatRow("vr_world_scale", UserConfigParams::m_vr_world_scale,
+        0.50f, 2.00f, 0.05f, "x", 1.0f, 2));
+    r.push_back(floatRow("vr_wind", UserConfigParams::m_vr_wind_volume,
+        0.0f, 100.0f, 5.0f, "%", 0.01f));
+    r.push_back(enumRow("vr_vignette", UserConfigParams::m_vr_vignette,
+        { L"Off", L"Low", L"Medium", L"High" }));
     r.push_back(floatRow("vr_haptics", UserConfigParams::m_vr_haptics,
         0.0f, 150.0f, 10.0f, "%", 0.01f));
     r.push_back(enumRow("vr_bumps", UserConfigParams::m_vr_bumps,

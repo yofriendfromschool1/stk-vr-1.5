@@ -24,6 +24,8 @@ namespace VR
  *  Returns false when running flat (no runtime/headset/disabled). */
 bool init(bool force, bool simulate = false);
 void shutdown();
+/** Releases VR's sounds; must run before STK destroys the audio context. */
+void releaseAudio();
 /** True when an OpenXR session exists. */
 bool isActive();
 /** Once per IrrDriver::update, before anything is simulated/rendered. */
@@ -37,6 +39,7 @@ void presentGUI();
 #else
 inline bool init(bool, bool = false) { return false; }
 inline void shutdown() {}
+inline void releaseAudio() {}
 inline bool isActive() { return false; }
 inline void beginFrame() {}
 inline void endFrame(bool) {}

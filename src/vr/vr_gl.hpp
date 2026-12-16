@@ -52,6 +52,9 @@ namespace GL
         bool flip_u = false;               // mirror horizontally
         bool blend = true;
         bool depth_write = false;
+        /** Texture holds 2D UI blended over transparent black: colour is
+         *  already premultiplied and alpha is squared. */
+        bool premultiplied = false;
     };
     /** Draws one (optionally curved) textured/solid quad. */
     void drawQuad(const EyeMatrices& m, const QuadDesc& q);
@@ -63,6 +66,16 @@ namespace GL
                   const MeshVertex* verts, unsigned num_verts,
                   const unsigned short* indices, unsigned num_indices,
                   const float rgb[3]);
+
+    /** Sets the viewport to the whole window / target and keeps Irrlicht's
+     *  cached viewport in step (it skips the GL call when unchanged, so raw
+     *  glViewport() calls would otherwise leave the 2D GUI in a corner). */
+    void resetViewport(unsigned w, unsigned h);
+
+    /** Darkens the periphery around `cx, cy` (NDC). Fully clear inside
+     *  `inner`, `strength` opaque from `outer` on (in NDC units). */
+    void drawVignette(float cx, float cy, float inner, float outer,
+                      float strength);
 
     /** Restores the GL state STK's renderer expects after our overlays. */
     void restoreState();

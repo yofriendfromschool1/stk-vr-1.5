@@ -476,38 +476,67 @@ void VRInput::syncXr(float dt)
 void VRInput::updateSim(float dt)
 {
     VRManager* vr = VRManager::get();
-    // Simulated hands resting on a wheel in front of the seat; they move
-    // gently so the arm/hand code can be seen working.
+    VRWheel* wheel = VRWheel::get();
+    // Simulated hands holding the wheel. Scripts for tests:
+    //   STK_VR_SIM_WHEEL=<deg>  grab, then turn that far clockwise
+    //   STK_VR_SIM_HORN=1       right hand taps the horn pad every 2 s
+    //   STK_VR_SIM_DRIVE=1      accelerate
+    //   STK_VR_SIM_STICK=<x>    left thumbstick X
+    //   STK_VR_SIM_FIRE=1       tap fire every couple of seconds
+    //   STK_VR_SIM_PAUSE=<s>    press pause after that many seconds
+    static float race_time = 0.0f;
+    const bool in_wheel = wheel && wheel->isValid();
+    if (in_wheel && !UIQuad::isMenuVisible())
+        race_time += dt;
     const float t = (float)vr->getFrameCounter() / 60.0f;
+    const char* turn_env = getenv("STK_VR_SIM_WHEEL");
+    const float turn = turn_env ? (float)atof(turn_env) *
+        std::max(0.0f, std::min(1.0f, race_time - 2.0f)) : 0.0f;
     for (int s = 0; s < NUM_HANDS; s++)
     {
         HandState& h = m_hands[s];
         h.tracked = true;
         const float side = s == HAND_LEFT ? -1.0f : 1.0f;
         h.seat = Pose();
-        h.seat.pos = irr::core::vector3df(side * 0.19f + 0.03f * sinf(t * 0.9f),
-                                          -0.30f + 0.01f * sinf(t * 1.3f), 0.34f);
-        h.seat.fwd = irr::core::vector3df(side * -0.1f, -0.25f, 1.0f);
+        h.seat.pos = in_wheel ?
+            wheel->rimPoint((s == HAND_LEFT ? 180.0f : 0.0f) - turn) :
+            vector3df(side * 0.17f, -0.30f, 0.40f);
+        h.seat.fwd = vector3df(side * -0.1f, -0.25f, 1.0f);
         h.seat.fwd.normalize();
-        h.seat.right = irr::core::vector3df(0, 1, 0).crossProduct(h.seat.fwd);
+        h.seat.right = vector3df(0, 1, 0).crossProduct(h.seat.fwd);
         h.seat.right.normalize();
         h.seat.up = h.seat.fwd.crossProduct(h.seat.right);
-        h.grip = 0.8f;
+        h.grip = (turn_env && race_time < 1.0f) || getenv("STK_VR_SIM_STICK") ? 0.0f : 0.8f;
         h.trigger = s == HAND_RIGHT ? 0.5f + 0.5f * sinf(t) : 0.0f;
+        if (getenv("STK_VR_SIM_HORN") && s == HAND_RIGHT && in_wheel &&
+            fmodf(race_time, 2.0f) > 1.5f)
+        {
+            h.seat.pos = wheel->hornPoint();
+            h.grip = 0.0f;
+        }
         for (int f = 0; f < 5; f++)
             h.curl[f] = f == 1 ? h.trigger : h.grip;
         m_buttons[s] = Buttons();
+        m_buttons[s].squeeze = h.grip;
     }
-    // Scripted driving for tests: STK_VR_SIM_DRIVE=1 accelerates and steers
-    // gently, STK_VR_SIM_FIRE=1 taps fire every couple of seconds. They go
-    // through the very same virtual gamepad as real controllers.
+    // They go through the very same virtual gamepad as real controllers.
     if (getenv("STK_VR_SIM_DRIVE"))
-    {
         m_buttons[HAND_RIGHT].trigger = 1.0f;
-        m_buttons[HAND_LEFT].stick_x = 0.5f * sinf(t * 0.5f);
-    }
+    if (const char* stick = getenv("STK_VR_SIM_STICK"))
+        m_buttons[HAND_LEFT].stick_x = race_time > 2.0f ? (float)atof(stick) : 0.0f;
     if (getenv("STK_VR_SIM_FIRE"))
         m_buttons[HAND_RIGHT].primary = fmodf(t, 2.0f) < 0.3f;
+    if (const char* pause = getenv("STK_VR_SIM_PAUSE"))
+    {
+        const float at = (float)atof(pause);
+        static bool pressed = false;
+        if (race_time > at && !pressed)
+        {
+            m_buttons[HAND_LEFT].menu = true;
+            static int frames = 0;
+            pressed = ++frames > 3;
+        }
+    }
 }   // updateSim
 
 // ----------------------------------------------------------------------------
@@ -557,11 +586,13 @@ void VRInput::inject(float dt)
     dispatchButton(7, false);
 
     // ---- steering --------------------------------------------------------
-    float steer = 0.0f;
-    if (wheel_mode && VRWheel::get())
-        steer = VRWheel::get()->getSteer();
-    else
-        steer = std::fabs(L.stick_x) > 0.08f ? L.stick_x : 0.0f;
+    // Both sources use "positive = right"; the wheel wins while it is held
+    // or still turned, the left thumbstick steers otherwise.
+    float steer = std::fabs(L.stick_x) > 0.12f ? L.stick_x : 0.0f;
+    VRWheel* wheel = VRWheel::get();
+    if (wheel_mode && wheel &&
+        (wheel->isAnyHandGrabbing() || std::fabs(wheel->getSteer()) > 0.02f))
+        steer = wheel->getSteer();
     dispatchAxis(0, (int)(std::max(-1.0f, std::min(1.0f, steer)) * (Input::MAX_VALUE - 1)));
 
     // accelerate (right trigger) / brake (left trigger); one shared axis:
@@ -689,6 +720,12 @@ void VRInput::update(float dt)
             (int)c.getLookBack(), VRCamera::get()->getHeadYawDeg(),
             (int)m_rear_fire_armed, (int)m_look_back_button,
             VRCamera::get()->getSpeed());
+        if (VRWheel::get())
+            Log::info("VRInput", "wheel: angle %.0f out %.2f grab %d %d "
+                "hand R (%.2f %.2f %.2f)", VRWheel::get()->getAngleDeg(),
+                VRWheel::get()->getSteer(), (int)VRWheel::get()->isGrabbed(0),
+                (int)VRWheel::get()->isGrabbed(1), m_hands[1].seat.pos.X,
+                m_hands[1].seat.pos.Y, m_hands[1].seat.pos.Z);
     }
 }   // update
 

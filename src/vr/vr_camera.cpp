@@ -69,7 +69,7 @@ void VRCamera::resetEyeAnchorToDefault()
     // real head bone when there is one.
     m_eye_local = vector3df(0.0f,
         std::max(Tuning::EYE_MIN_HEIGHT, m_height * Tuning::EYE_HEIGHT_FRAC) +
-            UserConfigParams::m_vr_seat_height,
+            UserConfigParams::m_vr_seat_height * rigScale(),
         m_len * Tuning::EYE_Z_FRAC);
 }   // resetEyeAnchorToDefault
 
@@ -98,7 +98,7 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     // keep the default anchor in sync with the live seat height setting
     if (m_anchor_overridden)
         m_eye_local = m_eye_override +
-            vector3df(0, UserConfigParams::m_vr_seat_height, 0);
+            vector3df(0, UserConfigParams::m_vr_seat_height * rigScale(), 0);
     else
         resetEyeAnchorToDefault();
 
@@ -133,6 +133,7 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     float yaw_rate = 0.0f;
     if (kart->getBody())
         yaw_rate = (float)kart->getBody()->getAngularVelocity().y();
+    m_yaw_rate = yaw_rate;
     if (m_have_prev)
     {
         float inv = 1.0f / dt;
@@ -185,6 +186,7 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     m_bump_vy += acc * dt;
     m_bump_y += m_bump_vy * dt;
     m_bump_y = std::max(-Tuning::BUMP_MAX_Y, std::min(Tuning::BUMP_MAX_Y, m_bump_y));
+    m_bump_y_scaled = m_bump_y * rigScale();
 
     // ---- dynamic cabin tilt ------------------------------------------------
     float target_pitch = -m_accel_long * Tuning::PITCH_PER_ACCEL;
@@ -253,7 +255,7 @@ void VRCamera::update(float dt, const AbstractKart* kart)
 Pose VRCamera::seatToWorld(const Pose& s) const
 {
     Pose o;
-    const vector3df anchor = m_eye_local + vector3df(0, m_bump_y, 0);
+    const vector3df anchor = m_eye_local + vector3df(0, m_bump_y_scaled, 0);
     o.pos = cockpitToWorld(anchor + s.pos);
     o.right = cockpitDirToWorld(s.right);
     o.up = cockpitDirToWorld(s.up);

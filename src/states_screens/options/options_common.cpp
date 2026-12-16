@@ -18,6 +18,10 @@
 #include "states_screens/options/options_common.hpp"
 
 #include "guiengine/screen.hpp"
+#include "states_screens/state_manager.hpp"
+#ifdef ENABLE_OPENXR
+#include "vr/vr_settings_screen.hpp"
+#endif
 
 namespace OptionsCommon
 {
@@ -40,6 +44,14 @@ namespace OptionsCommon
         	screen = OptionsScreenGeneral::getInstance();
     	else if (selected_tab == "tab_language")
         	screen = OptionsScreenLanguage::getInstance();
+#ifdef ENABLE_OPENXR
+		else if (selected_tab == "tab_vr")
+		{
+			// pushed (not replaced) so "back" returns to the options
+			StateManager::get()->pushScreen(VRSettingsScreen::getInstance());
+			return;
+		}
+#endif
     	if(screen)
         	StateManager::get()->replaceTopMostScreen(screen);
 	}
@@ -47,6 +59,10 @@ namespace OptionsCommon
 	// In the in-game pause options, disable the players and language tabs
 	void setTabStatus()
 	{
+#ifndef ENABLE_OPENXR
+		if (GUIEngine::Widget* vr_tab = GUIEngine::getWidget("tab_vr"))
+			vr_tab->setActive(false);   // needs a -DUSE_OPENXR=ON build
+#endif
 		if (StateManager::get()->getGameState() == GUIEngine::INGAME_MENU)
 		{
 	    	GUIEngine::getWidget("tab_players")->setActive(false);

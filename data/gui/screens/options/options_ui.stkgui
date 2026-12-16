@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <stkgui>
     <icon-button id="back" x="1%" y="0" height="9%" icon="gui/icons/back.png"/>
-    <button id="vr_settings" x="62%" y="0" width="36%" height="8%" I18N="In the ui settings" text="VR Settings"/>
     <div x="1%" y="1%" width="98%" height="98%" layout="vertical-row" >
         <header width="80%" height="8%" align="center" text="SuperTuxKart Options" text_align="center"/>
         <spacer width="100%" height="1%"/>
@@ -23,6 +22,8 @@
                         I18N="Section in the settings menu" text="Players"/>
                 <icon-button id="tab_controls" width="128" height="128" icon="gui/icons/options_input.png"
                         I18N="Section in the settings menu" text="Controls"/>
+                <icon-button id="tab_vr" width="128" height="128" icon="gui/icons/options_display.png"
+                        I18N="Section in the settings menu" text="VR"/>
                 <icon-button id="tab_language" width="128" height="128" icon="gui/icons/options_language.png"
                         I18N="Section in the settings menu" text="Language"/>
             </vertical-tabs>
@@ -32,6 +33,13 @@
             <box width="78%" height="100%" layout="vertical-row">
 
                 <spacer width="5" height="1%"/>
+
+                <!-- ************ VR (hidden in builds without OpenXR) ***** -->
+                <div width="100%" height="fit" layout="horizontal-row">
+                    <button id="vr_settings" width="40%" align="center" I18N="In the ui settings" text="VR Settings"/>
+                </div>
+
+                <spacer width="5" height="2%"/>
 
                 <!-- ************ SKIN CHOICE ************ -->
                 <div width="100%" height="fit" layout="horizontal-row">

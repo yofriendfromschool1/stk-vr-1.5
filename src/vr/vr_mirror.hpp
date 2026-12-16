@@ -29,7 +29,7 @@ namespace Tuning
 {
     /** Mirror centre relative to the eye anchor (right, up, forward) in
      *  metres, before the user's height/tilt offsets. */
-    const float MIRROR_UP        = 0.24f;
+    const float MIRROR_UP        = 0.21f;
     const float MIRROR_FWD       = 0.55f;
     /** Physical mirror size (metres); aspect matches the 512x160 targets. */
     const float MIRROR_WIDTH     = 0.36f;

@@ -15,9 +15,12 @@
 
 #include "vr/vr_stereo.hpp"
 
+#include "config/user_config.hpp"
 #include "graphics/camera/camera.hpp"
 #include "graphics/irr_driver.hpp"
 #include "karts/abstract_kart.hpp"
+#include "karts/kart_properties.hpp"
+#include "karts/skidding.hpp"
 #include "vr/vr_avatar.hpp"
 #include "vr/vr_camera.hpp"
 #include "vr/vr_gl.hpp"
@@ -28,10 +31,72 @@
 #include "vr/vr_ui_quad.hpp"
 #include "vr/vr_wheel.hpp"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+
 namespace VR
 {
 namespace Stereo
 {
+namespace
+{
+/** Comfort vignette amount 0..1, smoothed: how much the world is rushing. */
+float s_motion = 0.0f;
+
+void updateMotion(float dt, const AbstractKart* kart)
+{
+    VRCamera* cam = VRCamera::get();
+    float target = 0.0f;
+    if (kart && cam && cam->isValid())
+    {
+        const float top = std::max(5.0f,
+            kart->getKartProperties()->getEngineMaxSpeed());
+        const float speed = std::min(1.0f, std::fabs(cam->getSpeed()) / top);
+        target = 0.75f * speed;
+        // turning and drifting
+        target = std::max(target, std::min(1.0f,
+            std::fabs(cam->getYawRate()) / 1.4f) * std::min(1.0f, speed * 2.0f));
+        const Skidding* skid = kart->getSkidding();
+        if (skid && (skid->getSkidState() == Skidding::SKID_ACCUMULATE_LEFT ||
+                     skid->getSkidState() == Skidding::SKID_ACCUMULATE_RIGHT))
+            target = std::max(target, 0.7f);
+        // airborne and bumps
+        if (!cam->isGrounded())
+            target = 1.0f;
+        target = std::max(target,
+                          std::min(1.0f, std::fabs(cam->getBumpSpeed()) * 3.0f));
+    }
+    if (dt <= 0.0f)
+        return;
+    const float rate = target > s_motion ? 6.0f : 2.0f;
+    s_motion += (target - s_motion) * std::min(1.0f, dt * rate);
+}   // updateMotion
+
+void drawComfortVignette(const irr::core::matrix4& proj)
+{
+    const int level = std::max(0, std::min(3,
+                          (int)UserConfigParams::m_vr_vignette));
+    static const bool force = getenv("STK_VR_SIM_VIGNETTE") != NULL;
+    const float motion = force ? 1.0f : s_motion;
+    if (level == 0 || motion < 0.02f)
+        return;                              // off by default: no cost
+    static const float strength[4] = { 0.0f, 0.60f, 0.78f, 0.92f };
+    static const float inner[4]    = { 0.0f, 1.00f, 0.83f, 0.68f };
+    // centre on this eye's forward direction (the projection is asymmetric)
+    float v[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
+    proj.multiplyWith1x4Matrix(v);
+    const float cx = std::fabs(v[3]) > 1e-4f ? v[0] / v[3] : 0.0f;
+    const float cy = std::fabs(v[3]) > 1e-4f ? v[1] / v[3] : 0.0f;
+    const float r = inner[level] - 0.10f * motion;
+    GL::drawVignette(cx, cy, r, r + 0.45f, strength[level] * motion);
+}   // drawComfortVignette
+}   // anonymous namespace
+
+// ----------------------------------------------------------------------------
+void resetViewport(unsigned w, unsigned h) { GL::resetViewport(w, h); }
+
 // ----------------------------------------------------------------------------
 bool targetSize(unsigned& w, unsigned& h)
 {
@@ -57,8 +122,16 @@ bool available(bool is_loading)
 }   // available
 
 // ----------------------------------------------------------------------------
-bool begin(Camera* camera, float dt)
+bool begin(Camera* camera, float)
 {
+    // Real frame time: STK's dt is quantised to physics ticks and is zero on
+    // many frames at headset refresh rates.
+    typedef std::chrono::steady_clock Clock;
+    static Clock::time_point last = Clock::now();
+    const Clock::time_point now = Clock::now();
+    const float dt = std::max(0.001f, std::min(0.1f,
+        std::chrono::duration<float>(now - last).count()));
+    last = now;
     VRCamera::create();
     VRMirror::create();
     VRHud::create();
@@ -71,6 +144,7 @@ bool begin(Camera* camera, float dt)
     VRCamera::get()->update(dt, camera->getKart());
     VRAvatar::get()->update(dt, camera->getKart());
     VRWheel::get()->update(dt, camera->getKart());
+    updateMotion(dt, camera->getKart());
     return VRCamera::get()->isValid();
 }   // begin
 
@@ -95,6 +169,12 @@ void releaseWorldResources()
 {
     if (VRMirror::get())
         VRMirror::get()->release();
+    // the kart nodes are about to be deleted
+    if (VRAvatar::get())
+        VRAvatar::get()->detach();
+    if (VRCamera::get())
+        VRCamera::get()->forgetKart();
+    s_motion = 0.0f;
 }   // releaseWorldResources
 
 // ----------------------------------------------------------------------------
@@ -138,6 +218,8 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
     m.view = irr_driver->getViewMatrix();
     m.proj = irr_driver->getProjMatrix();
     GL::copySceneDepth(scene_depth, scene_w, scene_h, eye_w, eye_h);
+    // Under the cockpit props, so the dashboard and mirror stay readable.
+    drawComfortVignette(m.proj);
     if (VRWheel::get())
         VRWheel::get()->draw(m);
     if (VRAvatar::get())

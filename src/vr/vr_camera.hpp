@@ -77,6 +77,7 @@ private:
     float m_prev_vy = 0.0f;
     bool m_prev_grounded = true;
     float m_bump_y = 0.0f, m_bump_vy = 0.0f;
+    float m_bump_y_scaled = 0.0f, m_yaw_rate = 0.0f;
     float m_pitch_dyn = 0.0f, m_roll_dyn = 0.0f;   // degrees
     float m_impact = 0.0f;                  // for haptics (0..1, consumed)
     float m_roughness = 0.0f;               // terrain roughness (0..1)
@@ -103,6 +104,8 @@ public:
     void update(float dt, const AbstractKart* kart);
     bool isValid() const { return m_valid; }
     const AbstractKart* getKart() const { return m_kart; }
+    /** The world (and its karts) is going away. */
+    void forgetKart() { m_kart = NULL; m_valid = false; }
 
     /** Position/target/up for an eye camera node in STK world space.
      *  `flip` = dedicated look-back button held (view turned 180 degrees). */
@@ -120,7 +123,7 @@ public:
     Pose seatToWorld(const Pose& seat) const;
     const irr::core::vector3df& getEyeAnchorLocal() const { return m_eye_local; }
     irr::core::vector3df getEyeAnchorWorld() const
-    { return cockpitToWorld(m_eye_local + irr::core::vector3df(0, m_bump_y, 0)); }
+    { return cockpitToWorld(m_eye_local + irr::core::vector3df(0, m_bump_y_scaled, 0)); }
     const irr::core::vector3df& getOrigin() const { return m_origin; }
     const irr::core::vector3df& cockpitRight() const { return m_right; }
     const irr::core::vector3df& cockpitUp() const { return m_up; }
@@ -143,6 +146,9 @@ public:
 
     // ---- telemetry for haptics / HUD (read only) -------------------------
     float getSpeed() const { return m_speed; }
+    float getYawRate() const { return m_yaw_rate; }
+    /** Vertical bump velocity of the cockpit spring (m/s). */
+    float getBumpSpeed() const { return m_bump_vy; }
     float getRoughness() const { return m_roughness; }
     bool isGrounded() const { return m_grounded; }
     /** Collision/landing impact since the last call, 0..1. */

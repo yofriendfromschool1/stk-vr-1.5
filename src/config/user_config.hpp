@@ -578,7 +578,7 @@ namespace UserConfigParams
             &m_vr_group, "Wheel deadzone in degrees") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_wheel_lock
-            PARAM_DEFAULT( FloatUserConfigParam(120.0f, "vr_wheel_lock",
+            PARAM_DEFAULT( FloatUserConfigParam(125.0f, "vr_wheel_lock",
             &m_vr_group, "Wheel angle (degrees from centre) that equals full steering lock") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_haptics
@@ -595,7 +595,7 @@ namespace UserConfigParams
             &m_vr_group, "Head yaw (degrees, left or right) that arms rear item firing") );
 
     PARAM_PREFIX BoolUserConfigParam         m_vr_mirror
-            PARAM_DEFAULT( BoolUserConfigParam(!STK_VR_MOBILE,
+            PARAM_DEFAULT( BoolUserConfigParam(true,
             "vr_mirror", &m_vr_group, "Show the cockpit rear-view mirror") );
 
     PARAM_PREFIX IntUserConfigParam          m_vr_mirror_quality
@@ -638,6 +638,22 @@ namespace UserConfigParams
     PARAM_PREFIX FloatUserConfigParam        m_vr_seat_height
             PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_seat_height",
             &m_vr_group, "Seated eye height offset in metres") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_world_scale
+            PARAM_DEFAULT( FloatUserConfigParam(1.0f, "vr_world_scale",
+            &m_vr_group, "VR world scale 0.5 to 2.0 (above 1: the world looks bigger)") );
+
+    PARAM_PREFIX FloatUserConfigParam        m_vr_wind_volume
+            PARAM_DEFAULT( FloatUserConfigParam(0.6f, "vr_wind_volume",
+            &m_vr_group, "Volume of the speed wind sound in VR, 0 to 1") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_vignette
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_vignette",
+            &m_vr_group, "Comfort vignette: 0 = off, 1 = low, 2 = medium, 3 = high") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_config_version
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_config_version",
+            &m_vr_group, "Internal: VR settings revision") );
 
     PARAM_PREFIX IntUserConfigParam          m_vr_recenter_button
             PARAM_DEFAULT( IntUserConfigParam(0, "vr_recenter_button",

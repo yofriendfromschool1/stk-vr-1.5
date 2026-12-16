@@ -18,6 +18,7 @@
 
 #include "vr/vr_gl.hpp"
 #include "vr/vr_input.hpp"
+#include "vr/vr_rig.hpp"
 
 #include <string>
 #include <vector>
@@ -31,59 +32,47 @@ namespace VR
 /** The local player's seated character body, driven by the headset and
  *  controllers. Everything is client side and visual:
  *   - the driver's head is hidden for the first-person view,
- *   - the upper body (arms/hands/fingers) follows the controllers with a
- *     lightweight two-bone IK from the seated shoulders; hips/legs stay
- *     exactly as in the vanilla animation,
- *   - karts without a rigged driver (abstract / add-on karts) get procedural
- *     hands and forearms instead.
+ *   - the character's own arms, hands and fingers follow the controllers
+ *     (IK in the mesh's space); hips and legs stay as animated by STK,
+ *   - only karts without a driver rig (e.g. a black hole add-on) get
+ *     procedural gloves and sleeves instead.
  *  The kart's hitbox, physics and networked state are never touched. */
 class VRAvatar
 {
-public:
-    /** Arm bones of one side, grouped by role. Names differ per kart
-     *  (Arm1.R, UpperArm.L, Bras-R ...), so they are classified by name
-     *  and by their depth in the skeleton hierarchy. */
-    struct Limb
-    {
-        std::vector<int> upper;        // shoulder segment(s)
-        std::vector<int> lower;        // forearm segment(s)
-        int hand = -1;
-        bool valid() const
-        { return !upper.empty() && !lower.empty() && hand >= 0; }
-    };
-
 private:
     const AbstractKart* m_kart = NULL;
     SP::SPMeshNode* m_node = NULL;
     unsigned m_armature_index = 0;
     std::string m_ident;
-    int m_head = -1;
-    std::vector<int> m_head_subtree;
-    Limb m_limbs[NUM_HANDS];
-    std::string m_steer_name;      // kart's visual steering wheel bone
+    Rig::Result m_rig;
     bool m_scanned = false;
-    bool m_rigged = false;        // has a head bone
-    bool m_has_arms = false;      // both limbs found
+    bool m_driver = false;        // the kart has a rigged driver
 
-    // Per frame controller targets in STK world space
+    // Visual steering wheel of the model (cockpit / kart-local space)
+    bool m_wheel_found = false;
+    irr::core::vector3df m_wheel_center;
+    float m_wheel_radius = 0.0f;
+
+    // Per frame controller targets in mesh space
     struct Target
     {
         bool valid = false;
-        irr::core::vector3df pos;
-        irr::core::vector3df fwd, up, right;   // hand orientation
-        irr::core::vector3df pole;             // elbow hint (world)
+        irr::core::vector3df pos, fwd, up, pole;
         float roll = 0.0f;
         float curl[5] = { 0, 0, 0, 0, 0 };
     } m_targets[NUM_HANDS];
-    irr::core::vector3df m_lean_world;    // shoulder shift following the head
+    irr::core::vector3df m_lean;          // shoulder shift following the head
     bool m_hide_head = true;
-    bool m_logged_anchor = false;
+    bool m_anchor_latched = false;
+    irr::core::vector3df m_anchor;
 
     static VRAvatar* s_instance;
     void scan();
+    void findWheel();
+    bool meshToKart(irr::core::matrix4& out) const;
     void onPose(GE::Armature& arm);
-    void solveLimb(GE::Armature& arm, int side,
-                   const irr::core::matrix4& inv_node);
+    void solveArm(GE::Armature& arm, int side);
+    void curlFingers(GE::Armature& arm, int side);
     void updateEyeAnchor();
 
 public:
@@ -91,16 +80,15 @@ public:
     static void create();
     static void destroy();
 
-    /** Once per frame: (re)attaches to the local kart, computes IK targets
-     *  from the controllers and keeps the eye anchor on the driver's head. */
+    /** Once per frame, after STK animated the scene: (re)attaches to the
+     *  local kart, computes the IK targets and re-skins the driver. */
     void update(float dt, const AbstractKart* kart);
-    /** Draws procedural hands/forearms for karts without arm bones. */
+    /** Draws procedural gloves/sleeves for karts without a driver rig. */
     void drawFallback(const GL::EyeMatrices& m);
-    bool hasRiggedDriver() const { return m_rigged; }
-    bool hasArmBones() const { return m_has_arms; }
-    /** World position of the kart's own steering wheel, if its model has one
-     *  (a "Steer"/"steering"/"Volant" bone). */
-    bool getSteeringWheel(irr::core::vector3df& center_world) const;
+    bool hasRiggedDriver() const { return m_driver; }
+    /** Centre (kart-local) and radius of the model's own steering wheel. */
+    bool getSteeringWheel(irr::core::vector3df& center, float& radius) const;
+    /** Releases the scene node; call before the world is destroyed. */
     void detach();
 };   // VRAvatar
 

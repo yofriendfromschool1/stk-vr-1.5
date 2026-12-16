@@ -971,9 +971,10 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     // 2D part: menus/pause/HUD go to the window; presentGUI() puts them on the
     // floating quad when they are needed.
     glBindFramebuffer(GL_FRAMEBUFFER, irr_driver->getDefaultFramebuffer());
-    irr_driver->getVideoDriver()->setViewPort(core::recti(0, 0,
-        irr_driver->getActualScreenSize().Width,
-        irr_driver->getActualScreenSize().Height));
+    // The eye and mirror passes changed glViewport behind Irrlicht's back:
+    // reset both so menus and the pause dialog fill the whole GUI quad.
+    VR::Stereo::resetViewport(irr_driver->getActualScreenSize().Width,
+                              irr_driver->getActualScreenSize().Height);
     m_current_screen_size = core::vector2df(
         (float)irr_driver->getActualScreenSize().Width,
         (float)irr_driver->getActualScreenSize().Height);

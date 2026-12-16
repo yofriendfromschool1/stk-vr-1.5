@@ -16,9 +16,11 @@
 #include "vr/vr_mirror.hpp"
 
 #include "config/user_config.hpp"
+#include "graphics/gl_headers.hpp"
 #include "graphics/irr_driver.hpp"
 #include "graphics/render_target.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_manager.hpp"
 
 #include <cmath>
 
@@ -120,6 +122,18 @@ void VRMirror::update(float dt)
     GL3RenderTarget* gl3 = dynamic_cast<GL3RenderTarget*>(m_target.get());
     m_texture = gl3 ? gl3->getTextureID() : 0;
     m_has_content = m_texture != 0;
+    if (m_has_content)
+    {
+        // STK's render targets may keep GL's default mipmapped minification,
+        // which makes the texture incomplete (black) when sampled on GLES.
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
 }   // update
 
 // ----------------------------------------------------------------------------
@@ -129,9 +143,10 @@ void VRMirror::draw(const GL::EyeMatrices& m)
     if (!isEnabled() || !cam || !cam->isValid() || !hasTexture())
         return;
     const vector3df eye = cam->getEyeAnchorLocal();
+    const float k = rigScale();
     vector3df center_local = eye + vector3df(0.0f,
         Tuning::MIRROR_UP + UserConfigParams::m_vr_mirror_height,
-        Tuning::MIRROR_FWD);
+        Tuning::MIRROR_FWD) * k;
     // face the driver, plus the user's tilt offset about the cockpit X axis
     vector3df n = eye - center_local;
     n.normalize();
@@ -147,7 +162,7 @@ void VRMirror::draw(const GL::EyeMatrices& m)
         up_l.normalize();
     }
     if (up_l.Y < 0) up_l = -up_l;
-    const float half_w = Tuning::MIRROR_WIDTH * 0.5f;
+    const float half_w = Tuning::MIRROR_WIDTH * 0.5f * k;
     const float half_h = half_w * (float)m_h / (float)m_w;
     const vector3df center = cam->cockpitToWorld(center_local);
     const vector3df wx = cam->cockpitDirToWorld(right_l);
@@ -156,8 +171,8 @@ void VRMirror::draw(const GL::EyeMatrices& m)
 
     GL::QuadDesc frame;
     frame.center = center - wn * 0.002f;
-    frame.half_x = wx * (half_w + Tuning::MIRROR_BORDER);
-    frame.half_y = wy * (half_h + Tuning::MIRROR_BORDER);
+    frame.half_x = wx * (half_w + Tuning::MIRROR_BORDER * k);
+    frame.half_y = wy * (half_h + Tuning::MIRROR_BORDER * k);
     frame.normal = wn;
     frame.color[0] = 0.05f; frame.color[1] = 0.05f;
     frame.color[2] = 0.06f; frame.color[3] = 1.0f;

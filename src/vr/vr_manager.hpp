@@ -54,6 +54,11 @@ struct EyeView
 
 /** Owns the OpenXR instance/session and the per-frame lifecycle. All calls
  *  must come from the render thread that owns STK's OpenGL context. */
+/** 1 / "VR World Scale": every tracked distance (eye separation, head and
+ *  hand positions) and every cockpit prop offset is multiplied by this, so a
+ *  world scale above 1 makes the world look bigger. Purely visual. */
+float rigScale();
+
 class VRManager
 {
 public:

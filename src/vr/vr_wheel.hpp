@@ -40,6 +40,11 @@ namespace Tuning
     const float WHEEL_RETURN_SPEED = 360.0f;
     /** A detent tick every this many degrees of wheel rotation. */
     const float WHEEL_TICK_DEG     = 30.0f;
+    /** Horn pad in the middle of the wheel: radius and half depth (m), and
+     *  the shortest time between two honks. */
+    const float HORN_RADIUS        = 0.09f;
+    const float HORN_DEPTH         = 0.08f;
+    const float HORN_COOLDOWN      = 0.4f;
     /** Overall haptic gain on top of the user's intensity setting. */
     const float HAPTIC_GAIN        = 1.0f;
 }
@@ -52,22 +57,24 @@ class VRWheel
 {
 private:
     bool m_valid = false;
-    irr::core::vector3df m_center, m_normal, m_right, m_up;   // world
+    // Everything below is in cockpit (kart-local) space: right, up, forward.
+    irr::core::vector3df m_center, m_normal, m_right, m_up, m_anchor;
+    float m_radius = Tuning::WHEEL_RADIUS;
+    float m_horn_radius = Tuning::HORN_RADIUS;
     bool m_has_kart_wheel = false;
     bool m_grabbed[NUM_HANDS] = { false, false };
+    bool m_in_horn[NUM_HANDS] = { true, true };   // no honk on first sight
+    float m_horn_wait = 0.0f;
     float m_prev_theta[NUM_HANDS] = { 0, 0 };
-    bool m_prev_grip_down[NUM_HANDS] = { false, false };
     float m_angle = 0.0f;          // degrees, clockwise = right turn
-    float m_steer = 0.0f;          // output, -1..1
+    float m_steer = 0.0f;          // output, -1..1, positive = right
     float m_last_tick_angle = 0.0f;
     float m_boost_prev = 0.0f;
     float m_haptic_clock = 0.0f;
 
     static VRWheel* s_instance;
+    void updateHorn(float dt, const AbstractKart* kart);
     void updateHaptics(float dt, const AbstractKart* kart);
-    static float thetaOf(const irr::core::vector3df& d,
-                         const irr::core::vector3df& right,
-                         const irr::core::vector3df& up);
 
 public:
     static VRWheel* get() { return s_instance; }
@@ -76,11 +83,18 @@ public:
 
     /** Once per frame, after the cockpit and controllers were updated. */
     void update(float dt, const AbstractKart* kart);
-    /** Steering in [-1, 1] according to the current steering mode. */
+    /** Steering in [-1, 1], positive turns right. */
     float getSteer() const { return m_steer; }
     bool isGrabbed(int hand) const { return m_grabbed[hand]; }
+    bool isAnyHandGrabbing() const { return m_grabbed[0] || m_grabbed[1]; }
     float getAngleDeg() const { return m_angle; }
     bool isWheelMode() const;
+    bool isValid() const { return m_valid; }
+    /** Seat-space position (like a tracked hand) of a point on the rim,
+     *  `deg` counter-clockwise from 3 o'clock, or of the horn pad. Used by
+     *  the headset simulation. */
+    irr::core::vector3df rimPoint(float deg) const;
+    irr::core::vector3df hornPoint() const { return m_center - m_anchor; }
     /** Draws the wheel (only for karts that don't have their own). */
     void draw(const GL::EyeMatrices& m);
 };   // VRWheel

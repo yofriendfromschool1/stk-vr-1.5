@@ -2751,6 +2751,7 @@ static void cleanSuperTuxKart()
     {
         Log::info("Thread", "SFXManager not stopping, exiting anyway.");
     }
+    VR::releaseAudio();   // before the OpenAL context goes away
     SFXManager::destroy();
 
     // Music manager can not be deleted before the SFX thread is stopped

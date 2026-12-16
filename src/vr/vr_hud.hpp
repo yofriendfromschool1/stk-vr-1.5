@@ -28,10 +28,13 @@ namespace Tuning
     /** Dashboard panel centre relative to the eye anchor (m), before the
      *  user's height / distance offsets. Sits just above the steering
      *  column, in the lower field of view. */
-    const float HUD_DOWN         = 0.34f;
-    const float HUD_FWD          = 0.72f;
-    /** Panel width (m) at HUD scale 1.0 and curvature radius (m). */
-    const float HUD_WIDTH        = 0.58f;
+    const float HUD_DOWN         = 0.17f;
+    const float HUD_FWD          = 0.48f;
+    /** Panel width (m) at HUD scale 1.0 and curvature radius (m). The panel
+     *  is HUD_PANEL_W x HUD_PANEL_H pixels. */
+    const float HUD_WIDTH        = 0.38f;
+    const unsigned HUD_PANEL_W   = 1024;
+    const unsigned HUD_PANEL_H   = 512;
     const float HUD_CURVE_RADIUS = 1.0f;
     /** Floating HUD (stereo layer) size/distance in metres. */
     const float HUD_FLOAT_WIDTH  = 1.5f;
@@ -41,19 +44,23 @@ namespace Tuning
 /** The cockpit HUD. STK's own race HUD (minimap, item + count, lap, rank,
  *  timer, speed, nitro, drift charge, countdown, wrong-way and race
  *  messages: everything RaceGUI already renders from live race state) is
- *  drawn once per frame into an offscreen RGBA texture with a transparent
- *  background, then shown on a curved 3D panel above the steering column in
- *  both eye passes (3D Dashboard), or on a floating stereo layer. Read only:
- *  no gameplay state is modified. */
+ *  drawn once per frame into an offscreen RGBA texture of the window's size.
+ *  Its corners and centre are then packed into a compact panel, shown on a
+ *  curved 3D quad above the steering column in both eye passes (3D
+ *  Dashboard), or on a floating stereo layer. Read only: no gameplay state is
+ *  modified. */
 class VRHud
 {
 private:
-    unsigned m_fbo = 0, m_tex = 0;
+    unsigned m_fbo = 0, m_tex = 0;             // full STK HUD (window size)
+    unsigned m_panel_fbo = 0, m_panel_tex = 0; // composed dashboard
     unsigned m_w = 0, m_h = 0;
     bool m_valid = false;
     bool m_floating_ready = false;
     static VRHud* s_instance;
-    void ensure(unsigned w, unsigned h);
+    bool ensure(unsigned w, unsigned h);
+    void compose();
+    void release();
 
 public:
     static VRHud* get() { return s_instance; }

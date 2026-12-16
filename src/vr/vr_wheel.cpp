@@ -20,8 +20,10 @@
 #include "karts/controller/kart_control.hpp"
 #include "karts/max_speed.hpp"
 #include "karts/skidding.hpp"
+#include "utils/log.hpp"
 #include "vr/vr_avatar.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_manager.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,11 +46,12 @@ bool VRWheel::isWheelMode() const
 }
 
 // ----------------------------------------------------------------------------
-float VRWheel::thetaOf(const vector3df& d, const vector3df& right,
-                       const vector3df& up)
+irr::core::vector3df VRWheel::rimPoint(float deg) const
 {
-    return atan2f(d.dotProduct(up), d.dotProduct(right));
-}   // thetaOf
+    const float a = deg / RAD2DEG;
+    return m_center + (m_right * cosf(a) + m_up * sinf(a)) * m_radius -
+           m_anchor;
+}   // rimPoint
 
 // ----------------------------------------------------------------------------
 void VRWheel::update(float dt, const AbstractKart* kart)
@@ -59,29 +62,50 @@ void VRWheel::update(float dt, const AbstractKart* kart)
     if (!cam || !cam->isValid() || !in || !kart || dt <= 0.0f)
         return;
 
-    // ---- wheel frame: the kart's own steering wheel if it has one --------
+    // ---- wheel frame, in kart-local cockpit space --------------------------
+    // Hands (seat space) and wheel are compared in this space only, so neither
+    // slopes nor turns of the track can move one against the other.
+    const float k = rigScale();
+    m_anchor = cam->getEyeAnchorLocal();
     vector3df center;
-    m_has_kart_wheel = VRAvatar::get() && VRAvatar::get()->getSteeringWheel(center);
-    if (!m_has_kart_wheel)
-        center = cam->cockpitToWorld(cam->getEyeAnchorLocal() +
-            vector3df(0, -Tuning::WHEEL_DOWN, Tuning::WHEEL_FWD));
+    float radius = 0.0f;
+    m_has_kart_wheel = VRAvatar::get() &&
+                       VRAvatar::get()->getSteeringWheel(center, radius) &&
+                       center.Z > m_anchor.Z &&
+                       (center - m_anchor).getLength() < 0.8f;
+    if (m_has_kart_wheel)
+        radius = std::max(0.09f, std::min(0.18f, radius));
+    else
+    {
+        center = m_anchor + vector3df(0, -Tuning::WHEEL_DOWN,
+                                      Tuning::WHEEL_FWD) * k;
+        radius = Tuning::WHEEL_RADIUS * k;
+    }
     m_center = center;
-    vector3df n = cam->getEyeAnchorWorld() - center;
+    m_radius = radius;
+    m_horn_radius = std::min(Tuning::HORN_RADIUS * k,
+                             std::max(0.06f * k, 0.75f * radius));
+    // the column is tilted so that the disc faces the driver
+    vector3df n = m_anchor - center;
     if (n.getLengthSQ() < 1e-6f)
-        n = -cam->cockpitForward();
+        n = vector3df(0, 0, -1);
     n.normalize();
     m_normal = n;
-    m_right = cam->cockpitRight() - n * cam->cockpitRight().dotProduct(n);
+    m_right = vector3df(1, 0, 0) - n * n.X;
     m_right.normalize();
-    m_up = n.crossProduct(m_right);
+    // (right x normal) is "up the disc" in this left handed space
+    m_up = m_right.crossProduct(n);
     m_up.normalize();
+    if (m_up.Y < 0.0f)
+        m_up = -m_up;
     m_valid = true;
+
+    updateHorn(dt, kart);
 
     const float lock = std::max(30.0f, (float)UserConfigParams::m_vr_wheel_lock);
     const float dz = std::min(lock * 0.5f, (float)UserConfigParams::m_vr_wheel_deadzone);
-    const bool wheel_mode = isWheelMode();
 
-    if (!wheel_mode)
+    if (!isWheelMode())
     {
         // joystick steering: the wheel just centres, steer comes from the stick
         m_angle = 0.0f;
@@ -103,17 +127,19 @@ void VRWheel::update(float dt, const AbstractKart* kart)
             m_grabbed[h] = false;
             continue;
         }
-        const vector3df p = cam->seatToWorld(hs.seat).pos;
-        const vector3df d = p - m_center;
+        const vector3df d = m_anchor + hs.seat.pos - m_center;
         const float dn = d.dotProduct(m_normal);
-        const vector3df planar = d - m_normal * dn;
-        const bool near_ring = std::fabs(dn) < 0.12f &&
-            std::fabs(planar.getLength() - Tuning::WHEEL_RADIUS) < Tuning::WHEEL_GRAB_RADIUS;
+        // position on the disc plane
+        const float x = d.dotProduct(m_right), y = d.dotProduct(m_up);
+        const float r = sqrtf(x * x + y * y);
+        const float theta = atan2f(y, x);
+        const bool near_ring = std::fabs(dn) < 0.14f * k &&
+            std::fabs(r - m_radius) < Tuning::WHEEL_GRAB_RADIUS * k;
 
         if (!m_grabbed[h] && hs.grip > Tuning::GRAB_ON && near_ring)
         {
             m_grabbed[h] = true;
-            m_prev_theta[h] = thetaOf(planar, m_right, m_up);
+            m_prev_theta[h] = theta;
             in->applyHaptic(h, 0.45f, 0.05f);          // grab tick
         }
         else if (m_grabbed[h] && hs.grip < Tuning::GRAB_OFF)
@@ -123,27 +149,31 @@ void VRWheel::update(float dt, const AbstractKart* kart)
         }
         if (m_grabbed[h])
         {
-            const float theta = thetaOf(planar, m_right, m_up);
             float dtheta = theta - m_prev_theta[h];
             while (dtheta > PI_F) dtheta -= 2.0f * PI_F;
             while (dtheta < -PI_F) dtheta += 2.0f * PI_F;
             m_prev_theta[h] = theta;
-            // counter-clockwise seen by the driver is positive theta; turning
-            // the wheel clockwise steers right
-            delta_sum += -dtheta * RAD2DEG;
-            grabbing++;
+            // theta grows counter-clockwise (x right, y up as the driver sees
+            // the wheel); turning it clockwise steers right. A hand passing
+            // through the hub has no meaningful angle.
+            if (r > m_radius * 0.3f)
+            {
+                delta_sum += -dtheta * RAD2DEG;
+                grabbing++;
+            }
         }
     }
     if (grabbing > 0)
     {
         m_angle += (delta_sum / (float)grabbing) *
                    std::max(0.1f, (float)UserConfigParams::m_vr_wheel_sensitivity);
-        m_angle = std::max(-lock * 1.25f, std::min(lock * 1.25f, m_angle));
+        m_angle = std::max(-lock * 1.15f, std::min(lock * 1.15f, m_angle));
     }
-    else
+    else if (!isAnyHandGrabbing())
     {
-        // spring back to centre
-        const float step = Tuning::WHEEL_RETURN_SPEED * dt;
+        // smooth spring back to centre
+        m_angle *= std::max(0.0f, 1.0f - 6.0f * dt);
+        const float step = Tuning::WHEEL_RETURN_SPEED * 0.25f * dt;
         if (std::fabs(m_angle) <= step) m_angle = 0.0f;
         else m_angle -= (m_angle > 0 ? step : -step);
     }
@@ -154,8 +184,7 @@ void VRWheel::update(float dt, const AbstractKart* kart)
     if (a > dz)
         target = (a - dz) / std::max(1.0f, lock - dz);
     target = std::min(1.0f, target) * (m_angle < 0 ? -1.0f : 1.0f);
-    const float k = std::min(1.0f, dt * 30.0f);
-    m_steer += (target - m_steer) * k;
+    m_steer += (target - m_steer) * std::min(1.0f, dt * 30.0f);
 
     // detent ticks while turning
     if (grabbing > 0 &&
@@ -168,6 +197,45 @@ void VRWheel::update(float dt, const AbstractKart* kart)
     }
     updateHaptics(dt, kart);
 }   // update
+
+// ----------------------------------------------------------------------------
+/** A hand entering the pad in the middle of the wheel honks: haptic pulse and
+ *  the kart's normal horn sound, locally only (no grip needed). */
+void VRWheel::updateHorn(float dt, const AbstractKart* kart)
+{
+    VRInput* in = VRInput::get();
+    const float depth = Tuning::HORN_DEPTH * rigScale();
+    m_horn_wait = std::max(0.0f, m_horn_wait - dt);
+    for (int h = 0; h < NUM_HANDS; h++)
+    {
+        const HandState& hs = in->hand(h);
+        if (!hs.tracked)
+        {
+            m_in_horn[h] = true;    // don't honk when tracking comes back
+            continue;
+        }
+        const vector3df d = m_anchor + hs.seat.pos - m_center;
+        const float dn = std::fabs(d.dotProduct(m_normal));
+        const float r = (d - m_normal * d.dotProduct(m_normal)).getLength();
+        if (r < m_horn_radius && dn < depth)
+        {
+            if (m_grabbed[h])
+                continue;       // still holding the wheel: decide later
+            if (!m_in_horn[h] && m_horn_wait <= 0.0f)
+            {
+                m_horn_wait = Tuning::HORN_COOLDOWN;
+                in->applyHaptic(h, 0.9f, 0.08f, 180.0f);
+                // Plays the horn on this machine only; no packet is sent.
+                const_cast<AbstractKart*>(kart)->beep();
+                Log::info("VRWheel", "Honk (%s hand)", h == HAND_LEFT ?
+                          "left" : "right");
+            }
+            m_in_horn[h] = true;
+        }
+        else if (r > m_horn_radius * 1.25f || dn > depth * 1.25f)
+            m_in_horn[h] = false;
+    }
+}   // updateHorn
 
 // ----------------------------------------------------------------------------
 /** Terrain, drift, boost, collision and lock feedback. Everything is derived
@@ -230,8 +298,13 @@ void VRWheel::updateHaptics(float dt, const AbstractKart* kart)
 // ----------------------------------------------------------------------------
 void VRWheel::draw(const GL::EyeMatrices& m)
 {
-    if (!m_valid || m_has_kart_wheel || !isWheelMode())
+    VRCamera* cam = VRCamera::get();
+    if (!m_valid || m_has_kart_wheel || !cam || !cam->isValid())
         return;     // karts with their own steering wheel animate it already
+    const vector3df center = cam->cockpitToWorld(m_center);
+    const vector3df normal = cam->cockpitDirToWorld(m_normal);
+    const vector3df right = cam->cockpitDirToWorld(m_right);
+    const vector3df up = cam->cockpitDirToWorld(m_up);
     typedef GL::MeshVertex MV;
     std::vector<MV> v;
     std::vector<unsigned short> idx;
@@ -264,31 +337,33 @@ void VRWheel::draw(const GL::EyeMatrices& m)
     // rotate the wheel by the current angle (clockwise positive)
     const float ang = -m_angle * PI_F / 180.0f;
     const float c = cosf(ang), s = sinf(ang);
-    const vector3df ax = m_right * c + m_up * s;      // rotated right axis
-    const vector3df ay = m_up * c - m_right * s;      // rotated up axis
+    const vector3df ax = right * c + up * s;          // rotated right axis
+    const vector3df ay = up * c - right * s;          // rotated up axis
     const int segs = 28;
-    const float R = Tuning::WHEEL_RADIUS, rim = 0.016f;
+    const float k = rigScale();
+    const float R = m_radius, rim = 0.016f * k;
     for (int i = 0; i < segs; i++)
     {
         const float a0 = 2.0f * PI_F * i / segs, a1 = 2.0f * PI_F * (i + 1) / segs;
-        const vector3df p0 = m_center + ax * (cosf(a0) * R) + ay * (sinf(a0) * R);
-        const vector3df p1 = m_center + ax * (cosf(a1) * R) + ay * (sinf(a1) * R);
+        const vector3df p0 = center + ax * (cosf(a0) * R) + ay * (sinf(a0) * R);
+        const vector3df p1 = center + ax * (cosf(a1) * R) + ay * (sinf(a1) * R);
         const vector3df mid = (p0 + p1) * 0.5f;
         vector3df tangent = p1 - p0;
         const float len = tangent.getLength();
         tangent /= len;
-        const vector3df radial = (mid - m_center).normalize();
-        box(mid, tangent * (len * 0.55f), radial * rim, m_normal * rim);
+        const vector3df radial = (mid - center).normalize();
+        box(mid, tangent * (len * 0.55f), radial * rim, normal * rim);
     }
     for (int k = 0; k < 3; k++)           // three spokes
     {
         const float a = PI_F * (0.5f + 2.0f * k / 3.0f);
         const vector3df dir = ax * cosf(a) + ay * sinf(a);
-        const vector3df side = m_normal.crossProduct(dir);
-        box(m_center + dir * (R * 0.5f), dir * (R * 0.5f), side * 0.008f,
-            m_normal * 0.008f);
+        const vector3df side = normal.crossProduct(dir);
+        box(center + dir * (R * 0.5f), dir * (R * 0.5f), side * (0.008f * k),
+            normal * (0.008f * k));
     }
-    box(m_center, ax * 0.03f, ay * 0.03f, m_normal * 0.025f);   // hub
+    const float pad = m_horn_radius * 0.6f;
+    box(center, ax * pad, ay * (pad * 0.75f), normal * (0.022f * k));  // horn
     static const float col[3] = { 0.60f, 0.16f, 0.14f };
     GL::drawMesh(m, irr::core::matrix4(), v.data(), (unsigned)v.size(),
                  idx.data(), (unsigned)idx.size(), col);
