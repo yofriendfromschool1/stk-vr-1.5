@@ -60,6 +60,7 @@ private:
     int m_head = -1;
     std::vector<int> m_head_subtree;
     Limb m_limbs[NUM_HANDS];
+    std::string m_steer_name;      // kart's visual steering wheel bone
     bool m_scanned = false;
     bool m_rigged = false;        // has a head bone
     bool m_has_arms = false;      // both limbs found
@@ -97,6 +98,9 @@ public:
     void drawFallback(const GL::EyeMatrices& m);
     bool hasRiggedDriver() const { return m_rigged; }
     bool hasArmBones() const { return m_has_arms; }
+    /** World position of the kart's own steering wheel, if its model has one
+     *  (a "Steer"/"steering"/"Volant" bone). */
+    bool getSteeringWheel(irr::core::vector3df& center_world) const;
     void detach();
 };   // VRAvatar
 

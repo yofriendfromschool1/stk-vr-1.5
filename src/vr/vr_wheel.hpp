@@ -1,0 +1,91 @@
+//  SuperTuxKart - a fun racing game with go-kart
+//  Copyright (C) 2026 SuperTuxKart-Team
+//
+//  This program is free software; you can redistribute it and/or
+//  modify it under the terms of the GNU General Public License
+//  as published by the Free Software Foundation; either version 3
+//  of the License, or (at your option) any later version.
+//
+//  This program is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details.
+
+#ifndef HEADER_VR_WHEEL_HPP
+#define HEADER_VR_WHEEL_HPP
+
+#ifdef ENABLE_OPENXR
+
+#include "vr/vr_gl.hpp"
+#include "vr/vr_input.hpp"
+
+class AbstractKart;
+
+namespace VR
+{
+namespace Tuning
+{
+    /** Steering wheel ring radius (m) and how far from the ring a hand may be
+     *  to grab it. */
+    const float WHEEL_RADIUS       = 0.15f;
+    const float WHEEL_GRAB_RADIUS  = 0.11f;
+    /** Default wheel position (kart space, relative to the eye anchor) for
+     *  karts without a visual steering wheel. */
+    const float WHEEL_DOWN         = 0.30f;
+    const float WHEEL_FWD          = 0.42f;
+    /** Grip squeeze thresholds for grabbing / releasing. */
+    const float GRAB_ON            = 0.65f;
+    const float GRAB_OFF           = 0.35f;
+    /** Self centring speed of the released wheel (degrees / second). */
+    const float WHEEL_RETURN_SPEED = 360.0f;
+    /** A detent tick every this many degrees of wheel rotation. */
+    const float WHEEL_TICK_DEG     = 30.0f;
+    /** Overall haptic gain on top of the user's intensity setting. */
+    const float HAPTIC_GAIN        = 1.0f;
+}
+
+/** Virtual steering wheel and the haptic feedback generator. In "Physical
+ *  Hand Steering" mode the wheel can be grabbed with one or both hands (grip)
+ *  and turned; the angle becomes STK's normal analog steer value, so what
+ *  reaches the network is identical to a gamepad stick. Client side only. */
+class VRWheel
+{
+private:
+    bool m_valid = false;
+    irr::core::vector3df m_center, m_normal, m_right, m_up;   // world
+    bool m_has_kart_wheel = false;
+    bool m_grabbed[NUM_HANDS] = { false, false };
+    float m_prev_theta[NUM_HANDS] = { 0, 0 };
+    bool m_prev_grip_down[NUM_HANDS] = { false, false };
+    float m_angle = 0.0f;          // degrees, clockwise = right turn
+    float m_steer = 0.0f;          // output, -1..1
+    float m_last_tick_angle = 0.0f;
+    float m_boost_prev = 0.0f;
+    float m_haptic_clock = 0.0f;
+
+    static VRWheel* s_instance;
+    void updateHaptics(float dt, const AbstractKart* kart);
+    static float thetaOf(const irr::core::vector3df& d,
+                         const irr::core::vector3df& right,
+                         const irr::core::vector3df& up);
+
+public:
+    static VRWheel* get() { return s_instance; }
+    static void create();
+    static void destroy();
+
+    /** Once per frame, after the cockpit and controllers were updated. */
+    void update(float dt, const AbstractKart* kart);
+    /** Steering in [-1, 1] according to the current steering mode. */
+    float getSteer() const { return m_steer; }
+    bool isGrabbed(int hand) const { return m_grabbed[hand]; }
+    float getAngleDeg() const { return m_angle; }
+    bool isWheelMode() const;
+    /** Draws the wheel (only for karts that don't have their own). */
+    void draw(const GL::EyeMatrices& m);
+};   // VRWheel
+
+}   // namespace VR
+
+#endif   // ENABLE_OPENXR
+#endif

@@ -167,6 +167,8 @@ public:
                          PlayerAction* action /* out */ );
 
     void                clearLatestUsedDevice();
+    /** VR: makes the headset's virtual gamepad the device used for solo play. */
+    void                setLatestUsedDevice(InputDevice* d) { m_latest_used_device = d; }
     InputDevice*        getLatestUsedDevice();
     bool initialize();
     void save();

@@ -158,6 +158,21 @@ bool VRManager::initInstance()
         }
     }
 
+    // Optional extensions: hand tracking (finger curl) and the PICO 4
+    // controller profile. Enabled only when the runtime offers them.
+    for (const char* optional : { "XR_EXT_hand_tracking",
+                                  "XR_BD_controller_interaction" })
+    {
+        for (auto& p : props)
+            if (strcmp(p.extensionName, optional) == 0)
+            {
+                exts.push_back(optional);
+                break;
+            }
+    }
+    for (const char* e : exts)
+        m_enabled_extensions.push_back(e);
+
     XrInstanceCreateInfo info = { XR_TYPE_INSTANCE_CREATE_INFO };
     info.next = m_platform->createInstanceNextChain();
     strncpy(info.applicationInfo.applicationName, "SuperTuxKart",

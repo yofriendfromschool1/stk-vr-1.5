@@ -892,6 +892,9 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
         return false;
 
     SP::sp_cur_player = 0;
+    // STK's race GUI reads the "active camera"; the flat path sets it with
+    // camera->activate() (without touching Irrlicht or the viewport here).
+    camera->activate(false);
     // Rear-view mirror: one extra low-resolution pass, before the eyes. It
     // swaps the renderer's RTT pointer, so restore our own afterwards.
     {

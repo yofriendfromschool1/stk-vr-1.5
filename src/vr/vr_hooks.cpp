@@ -16,28 +16,41 @@
 #include "vr/vr_hooks.hpp"
 
 #include "config/user_config.hpp"
+#include "vr/vr_input.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_ui_quad.hpp"
 #include "graphics/irr_driver.hpp"
 #include "utils/log.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 
 namespace VR
 {
 // ----------------------------------------------------------------------------
 bool init(bool force, bool simulate)
 {
+    bool ok = false;
     if (simulate)
-        return VRManager::createSim();
-    if (!force && !UserConfigParams::m_vr_enabled)
-    {
+        ok = VRManager::createSim();
+    else if (!force && !UserConfigParams::m_vr_enabled)
         Log::info("VR", "VR disabled in the config (use --vr to enable)");
-        return false;
-    }
-    return VRManager::create();
+    else
+        ok = VRManager::create();
+    // The virtual VR gamepad must exist before STK assigns devices to the
+    // first player (menus' solo auto-join and the quick-start options).
+    if (ok)
+        VRInput::create();
+    return ok;
 }   // init
 
 // ----------------------------------------------------------------------------
-void shutdown() { VRManager::destroy(); }
+void shutdown()
+{
+    VRInput::destroy();
+    VRManager::destroy();
+}
 
 // ----------------------------------------------------------------------------
 bool isActive() { return VRManager::isActive(); }
@@ -50,6 +63,18 @@ void beginFrame()
         return;
     vr->pollEvents();
     vr->beginFrame();
+    // Controllers every frame (menus too): feeds STK's input pipeline.
+    static uint64_t last_ms = 0;
+    const uint64_t now = (uint64_t)(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    float dt = last_ms ? (float)(now - last_ms) / 1000.0f : 0.016f;
+    last_ms = now;
+    dt = std::max(0.001f, std::min(0.1f, dt));
+    if (vr->isFrameActive())
+    {
+        VRInput::create();
+        VRInput::get()->update(dt);
+    }
 }   // beginFrame
 
 // ----------------------------------------------------------------------------

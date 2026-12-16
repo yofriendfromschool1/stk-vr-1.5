@@ -26,6 +26,7 @@
 #include "vr/vr_manager.hpp"
 #include "vr/vr_mirror.hpp"
 #include "vr/vr_ui_quad.hpp"
+#include "vr/vr_wheel.hpp"
 
 namespace VR
 {
@@ -63,9 +64,13 @@ bool begin(Camera* camera, float dt)
     VRHud::create();
     VRAvatar::create();
     VRInput::create();
-    VRInput::get()->update(dt);
+    VRWheel::create();
+    // new kart (race start): sit the player in the seat
+    if (!VRCamera::get()->getKart() || VRCamera::get()->getKart() != camera->getKart())
+        VRManager::get()->requestRecenter();
     VRCamera::get()->update(dt, camera->getKart());
     VRAvatar::get()->update(dt, camera->getKart());
+    VRWheel::get()->update(dt, camera->getKart());
     return VRCamera::get()->isValid();
 }   // begin
 
@@ -108,8 +113,10 @@ void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node)
 {
     VRManager* vr = VRManager::get();
     irr::core::vector3df pos, target, up;
-    VRCamera::get()->getEyeCamera(eye, false /*look-back flip: VRInput*/, pos,
-                                  target, up);
+    // Only the dedicated Look-Back button turns the view around. Turning the
+    // head (physical look-back) must never flip the camera.
+    const bool flip = VRInput::get() && VRInput::get()->isLookBackButtonHeld();
+    VRCamera::get()->getEyeCamera(eye, flip, pos, target, up);
     node->setPosition(pos);
     node->setTarget(target);
     node->setUpVector(up);
@@ -131,6 +138,8 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
     m.view = irr_driver->getViewMatrix();
     m.proj = irr_driver->getProjMatrix();
     GL::copySceneDepth(scene_depth, scene_w, scene_h, eye_w, eye_h);
+    if (VRWheel::get())
+        VRWheel::get()->draw(m);
     if (VRAvatar::get())
         VRAvatar::get()->drawFallback(m);
     if (VRMirror::get())

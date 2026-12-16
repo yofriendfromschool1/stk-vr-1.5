@@ -176,6 +176,7 @@ void VRAvatar::detach()
     m_rigged = m_has_arms = false;
     m_head = -1;
     m_head_subtree.clear();
+    m_steer_name.clear();
     for (Limb& l : m_limbs)
         l = Limb();
     m_logged_anchor = false;
@@ -196,6 +197,15 @@ void VRAvatar::scan()
     m_ident = m_kart->getIdent();
     std::vector<GE::Armature>& arms = m_node->getSPM()->getArmatures();
     const bool dump = getenv("STK_VR_DUMP_BONES") != NULL;
+    // visual steering wheel (any armature): anchor for the virtual wheel
+    for (GE::Armature& a : arms)
+        for (const std::string& n : a.m_joint_names)
+        {
+            const std::string l = lower(n);
+            if (m_steer_name.empty() && (l.find("steer") != std::string::npos ||
+                l.find("volant") != std::string::npos))
+                m_steer_name = n;
+        }
     m_hide_head = getenv("STK_VR_SHOW_HEAD") == NULL;
 
     // Use the armature that holds the driver (has a head or arm bones).
@@ -285,6 +295,18 @@ void VRAvatar::scan()
 
     m_node->setPoseModifier([this](GE::Armature& a) { onPose(a); });
 }   // scan
+
+// ----------------------------------------------------------------------------
+bool VRAvatar::getSteeringWheel(vector3df& center_world) const
+{
+    if (!m_node || m_steer_name.empty())
+        return false;
+    scene::IBoneSceneNode* bone = m_node->getJointNode(m_steer_name.c_str());
+    if (!bone)
+        return false;
+    center_world = bone->getAbsoluteTransformation().getTranslation();
+    return true;
+}   // getSteeringWheel
 
 // ----------------------------------------------------------------------------
 void VRAvatar::update(float dt, const AbstractKart* kart)

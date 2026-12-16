@@ -83,6 +83,7 @@ private:
     bool m_exit_requested = false;
     std::string m_runtime_name;
     int64_t m_swapchain_format = 0;
+    std::vector<std::string> m_enabled_extensions;
 
     Swapchain m_eye[NUM_EYES];
     Swapchain m_ui;         // flat GUI (menus, pause, results ...)
@@ -221,6 +222,23 @@ public:
     { return m_frame_state.predictedDisplayPeriod; }
     bool isSessionFocused() const { return m_state == XR_SESSION_STATE_FOCUSED; }
     const std::string& getRuntimeName() const { return m_runtime_name; }
+    /** Whether an (optional) instance extension was enabled. */
+    bool hasExtension(const char* name) const
+    {
+        for (const std::string& e : m_enabled_extensions)
+            if (e == name)
+                return true;
+        return false;
+    }
+    /** Where the floating GUI quad is (world locked in LOCAL space), for
+     *  the controller laser pointer. */
+    bool getGUIQuad(XrPosef& pose, float& width, float& height) const
+    {
+        pose = m_ui_pose;
+        width = m_ui_width_m;
+        height = m_ui_height_m;
+        return m_ui_placed;
+    }
 };   // VRManager
 
 }   // namespace VR

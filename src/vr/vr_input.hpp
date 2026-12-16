@@ -39,23 +39,74 @@ struct HandState
     float curl[5] = { 0, 0, 0, 0, 0 };
 };   // HandState
 
-/** Controller / hand state for the VR modules. The OpenXR actions and the
- *  injection into STK's input pipeline live here too (see vr_input.cpp). */
+/** Raw controller buttons, per hand. */
+struct Buttons
+{
+    float trigger = 0, squeeze = 0;
+    float stick_x = 0, stick_y = 0;
+    bool primary = false;       // X (left) / A (right)
+    bool secondary = false;     // Y (left) / B (right)
+    bool stick_click = false;
+    bool menu = false;
+};   // Buttons
+
+/** Controller / hand state for the VR modules, the OpenXR actions, and the
+ *  injection of everything into STK's standard input pipeline: a virtual
+ *  gamepad is registered with the device manager, so the game (and the
+ *  network) see exactly the packets a normal gamepad would produce. */
 class VRInput
 {
 private:
     HandState m_hands[NUM_HANDS];
+    Buttons m_buttons[NUM_HANDS];
     static VRInput* s_instance;
+
+    // OpenXR objects (all null in simulation mode)
+    struct XrState;
+    XrState* m_xr = NULL;
+
+    // Virtual gamepad
+    int m_gamepad_id = 0x58525652;   // 'XRVR': can't collide with SDL ids
+    bool m_gamepad_ready = false;
+    int m_last_axis[2] = { 0, 0 };
+    bool m_last_button[8] = { false, false, false, false, false, false, false, false };
+
+    // Derived
+    bool m_look_back_button = false;    // dedicated button: flips the camera
+    bool m_rear_fire_armed = false;     // head turned back: rear shots armed
+    float m_recenter_hold = 0.0f;
+    bool m_pointer_down = false;
+
+    void createXr();
+    void destroyXr();
+    void syncXr(float dt);
+    void updateSim(float dt);
+    void registerGamePad();
+    void dispatchAxis(int axis, int value);
+    void dispatchButton(int button, bool down);
+    void inject(float dt);
+    void updatePointer(float dt);
 
 public:
     static VRInput* get() { return s_instance; }
     static void create();
     static void destroy();
+    ~VRInput();
 
     /** Once per rendered frame (after VRManager::beginFrame): syncs the
-     *  OpenXR actions and fills the hand states. */
+     *  OpenXR actions, fills the hand states and feeds STK's input. */
     void update(float dt);
     const HandState& hand(int side) const { return m_hands[side]; }
+    const Buttons& buttons(int side) const { return m_buttons[side]; }
+
+    /** The dedicated Look-Back button is held (the only thing that turns
+     *  the rendered view around). */
+    bool isLookBackButtonHeld() const { return m_look_back_button; }
+    /** Head turned past the configured yaw: rear shots are armed. */
+    bool isRearFireArmed() const { return m_rear_fire_armed; }
+    /** One-shot / continuous vibration. amplitude 0..1, seconds. */
+    void applyHaptic(int hand, float amplitude, float seconds,
+                     float frequency = 0.0f);
 };   // VRInput
 
 }   // namespace VR

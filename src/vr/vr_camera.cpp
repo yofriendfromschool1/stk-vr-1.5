@@ -78,8 +78,12 @@ void VRCamera::update(float dt, const AbstractKart* kart)
 {
     VRManager* vr = VRManager::get();
     m_valid = false;
-    if (!kart || !vr || !vr->hasHeadPose() || dt <= 0.0f)
+    if (!kart || !vr || !vr->hasHeadPose())
         return;
+    // A paused simulation (countdown, dialogs) can hand us dt == 0; keep the
+    // cockpit alive anyway so the view never drops out for a frame.
+    if (dt <= 1e-4f)
+        dt = 1.0f / 90.0f;
     if (kart != m_kart)
     {
         m_kart = kart;
