@@ -19,6 +19,7 @@
 #include <irrlicht.h>
 
 class Camera;
+class RaceGUIBase;
 
 namespace VR
 {
@@ -34,6 +35,16 @@ namespace Stereo
     bool available(bool is_loading);
     /** Per frame: advances the cockpit (bump solver, look-back detector). */
     bool begin(Camera* camera, float dt);
+    /** A menu/dialog is up (pause, results ...): shown on the GUI quad. */
+    bool isMenuVisible();
+    /** Draws STK's race HUD (and the global race GUI) into the cockpit HUD
+     *  texture instead of the window. Returns false if the HUD is off. */
+    bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt);
+    /** Rear-view mirror pass; call before the eye loop. The renderer must
+     *  save/restore its RTT pointer around this call. */
+    void updateMirror(float dt);
+    /** Frees per-world resources (mirror target). Same RTT caveat. */
+    void releaseWorldResources();
     bool acquireEye(int eye, unsigned& fbo, unsigned& w, unsigned& h);
     /** Positions the camera node for the eye and sets its projection. */
     void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node);

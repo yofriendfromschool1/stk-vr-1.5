@@ -141,6 +141,12 @@ irr::core::dimension2du GL3RenderTarget::getTextureSize() const
 }   // getTextureSize
 
 //-----------------------------------------------------------------------------
+unsigned GL3RenderTarget::getTextureID() const
+{
+    return m_frame_buffer ? m_frame_buffer->getRTT()[0] : 0;
+}   // getTextureID
+
+//-----------------------------------------------------------------------------
 void GL3RenderTarget::draw2DImage(const irr::core::rect<s32>& dest_rect,
                                   const irr::core::rect<s32>* clip_rect,
                                   const irr::video::SColor &colors,

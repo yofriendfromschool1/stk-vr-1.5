@@ -16,9 +16,14 @@
 #include "vr/vr_stereo.hpp"
 
 #include "graphics/camera/camera.hpp"
+#include "graphics/irr_driver.hpp"
 #include "karts/abstract_kart.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_gl.hpp"
+#include "vr/vr_hud.hpp"
 #include "vr/vr_manager.hpp"
+#include "vr/vr_mirror.hpp"
+#include "vr/vr_ui_quad.hpp"
 
 namespace VR
 {
@@ -52,9 +57,34 @@ bool available(bool is_loading)
 bool begin(Camera* camera, float dt)
 {
     VRCamera::create();
+    VRMirror::create();
+    VRHud::create();
     VRCamera::get()->update(dt, camera->getKart());
     return VRCamera::get()->isValid();
 }   // begin
+
+// ----------------------------------------------------------------------------
+bool isMenuVisible() { return UIQuad::isMenuVisible(); }
+
+// ----------------------------------------------------------------------------
+bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt)
+{
+    return VRHud::get()->capture(camera, gui, dt);
+}   // captureHUD
+
+// ----------------------------------------------------------------------------
+void updateMirror(float dt)
+{
+    if (VRMirror::get())
+        VRMirror::get()->update(dt);
+}   // updateMirror
+
+// ----------------------------------------------------------------------------
+void releaseWorldResources()
+{
+    if (VRMirror::get())
+        VRMirror::get()->release();
+}   // releaseWorldResources
 
 // ----------------------------------------------------------------------------
 bool acquireEye(int eye, unsigned& fbo, unsigned& w, unsigned& h)
@@ -89,6 +119,17 @@ void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node)
 void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
                unsigned scene_h, unsigned eye_w, unsigned eye_h)
 {
+    // Overlays are drawn after the scene was blitted into the eye image:
+    // first re-create the scene depth so they are occluded correctly.
+    GL::EyeMatrices m;
+    m.view = irr_driver->getViewMatrix();
+    m.proj = irr_driver->getProjMatrix();
+    GL::copySceneDepth(scene_depth, scene_w, scene_h, eye_w, eye_h);
+    if (VRMirror::get())
+        VRMirror::get()->draw(m);
+    if (VRHud::get())
+        VRHud::get()->drawDashboard(m);
+    GL::restoreState();
     VRManager::get()->releaseEye(eye);
 }   // finishEye
 

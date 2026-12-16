@@ -97,6 +97,8 @@ public:
     irr::core::dimension2du getTextureSize() const;
     void renderToTexture(irr::scene::ICameraSceneNode* camera, float dt);
     void setFrameBuffer(FrameBuffer* fb) { m_frame_buffer = fb; }
+    /** GL texture of the last rendered frame (0 before the first one). */
+    unsigned getTextureID() const;
 
 };
 

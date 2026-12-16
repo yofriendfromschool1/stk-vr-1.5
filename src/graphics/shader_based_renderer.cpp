@@ -650,6 +650,13 @@ void ShaderBasedRenderer::onLoadWorld()
 // ----------------------------------------------------------------------------
 void ShaderBasedRenderer::onUnloadWorld()
 {
+#ifdef ENABLE_OPENXR
+    {
+        RTT* const world_rtt = m_rtts;
+        VR::Stereo::releaseWorldResources();
+        m_rtts = world_rtt;
+    }
+#endif
     delete m_rtts;
     m_rtts = NULL;
     removeSkyBox();
@@ -885,8 +892,21 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
         return false;
 
     SP::sp_cur_player = 0;
+    // Rear-view mirror: one extra low-resolution pass, before the eyes. It
+    // swaps the renderer's RTT pointer, so restore our own afterwards.
+    {
+        RTT* const main_rtt = m_rtts;
+        VR::Stereo::updateMirror(dt);
+        m_rtts = main_rtt;
+    }
     irr_driver->getSceneManager()->setActiveCamera(camnode);
     if (rg) rg->preRenderCallback(camera);
+
+    // Race HUD goes to the cockpit texture instead of the window.
+    const bool menu_visible = VR::Stereo::isMenuVisible();
+    bool hud_done = false;
+    if (!menu_visible)
+        hud_done = VR::Stereo::captureHUD(camera, rg, dt);
 
     const bool is_race = StateManager::get()->getGameState() == GUIEngine::GAME;
     const core::matrix4 saved_projection = camnode->getProjectionMatrix();
@@ -956,9 +976,10 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
         (float)irr_driver->getActualScreenSize().Height);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-    if (rg)
-        rg->renderPlayerView(camera, dt);
+    if (!hud_done)
     {
+        // menus/pause (shown on the floating GUI quad), or HUD switched off
+        // (still run the GUI so messages and popups keep advancing)
         ScopedGPUTimer Timer(irr_driver->getGPUTimer(Q_GUI));
         GUIEngine::render(dt, is_loading);
     }

@@ -632,7 +632,7 @@ namespace UserConfigParams
             &m_vr_group, "HUD distance offset in metres") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_hud_opacity
-            PARAM_DEFAULT( FloatUserConfigParam(0.55f, "vr_hud_opacity",
+            PARAM_DEFAULT( FloatUserConfigParam(0.35f, "vr_hud_opacity",
             &m_vr_group, "HUD background opacity 0 to 1") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_seat_height
