@@ -110,6 +110,7 @@ void VRWheel::update(float dt, const AbstractKart* kart)
         // joystick steering: the wheel just centres, steer comes from the stick
         m_angle = 0.0f;
         m_steer = 0.0f;
+        m_track.reset();
         for (int h = 0; h < NUM_HANDS; h++)
             m_grabbed[h] = false;
         updateHaptics(dt, kart);
@@ -117,13 +118,17 @@ void VRWheel::update(float dt, const AbstractKart* kart)
     }
 
     // ---- grabbing + rotating ---------------------------------------------
-    float delta_sum = 0.0f;
+    // The angle is anchored at the grab (see WheelTrack): turning past the
+    // lock only clamps what is shown and sent, never what is remembered.
+    const float sens = std::max(0.1f,
+                           (float)UserConfigParams::m_vr_wheel_sensitivity);
     int grabbing = 0;
     for (int h = 0; h < NUM_HANDS; h++)
     {
         const HandState& hs = in->hand(h);
         if (!hs.tracked)
         {
+            m_track.release(h, sens);
             m_grabbed[h] = false;
             continue;
         }
@@ -132,6 +137,7 @@ void VRWheel::update(float dt, const AbstractKart* kart)
         // position on the disc plane
         const float x = d.dotProduct(m_right), y = d.dotProduct(m_up);
         const float r = sqrtf(x * x + y * y);
+        // counter clockwise, x right and y up as the driver sees the wheel
         const float theta = atan2f(y, x);
         const bool near_ring = std::fabs(dn) < 0.14f * k &&
             std::fabs(r - m_radius) < Tuning::WHEEL_GRAB_RADIUS * k;
@@ -139,37 +145,26 @@ void VRWheel::update(float dt, const AbstractKart* kart)
         if (!m_grabbed[h] && hs.grip > Tuning::GRAB_ON && near_ring)
         {
             m_grabbed[h] = true;
-            m_prev_theta[h] = theta;
+            m_track.grab(h, theta, m_angle, sens);
             in->applyHaptic(h, 0.45f, 0.05f);          // grab tick
         }
         else if (m_grabbed[h] && hs.grip < Tuning::GRAB_OFF)
         {
             m_grabbed[h] = false;
+            m_track.release(h, sens);
             in->applyHaptic(h, 0.2f, 0.035f);          // release tick
         }
         if (m_grabbed[h])
         {
-            float dtheta = theta - m_prev_theta[h];
-            while (dtheta > PI_F) dtheta -= 2.0f * PI_F;
-            while (dtheta < -PI_F) dtheta += 2.0f * PI_F;
-            m_prev_theta[h] = theta;
-            // theta grows counter-clockwise (x right, y up as the driver sees
-            // the wheel); turning it clockwise steers right. A hand passing
-            // through the hub has no meaningful angle.
+            // a hand passing through the hub has no meaningful angle
             if (r > m_radius * 0.3f)
-            {
-                delta_sum += -dtheta * RAD2DEG;
-                grabbing++;
-            }
+                m_track.move(h, theta);
+            grabbing++;
         }
     }
     if (grabbing > 0)
-    {
-        m_angle += (delta_sum / (float)grabbing) *
-                   std::max(0.1f, (float)UserConfigParams::m_vr_wheel_sensitivity);
-        m_angle = std::max(-lock * 1.15f, std::min(lock * 1.15f, m_angle));
-    }
-    else if (!isAnyHandGrabbing())
+        m_angle = WheelTrack::visible(m_track.unclamped(sens), lock);
+    else
     {
         // smooth spring back to centre
         m_angle *= std::max(0.0f, 1.0f - 6.0f * dt);

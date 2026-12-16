@@ -18,6 +18,7 @@
 
 #include "vr/vr_gl.hpp"
 #include "vr/vr_input.hpp"
+#include "vr/vr_wheel_track.hpp"
 
 class AbstractKart;
 
@@ -65,7 +66,7 @@ private:
     bool m_grabbed[NUM_HANDS] = { false, false };
     bool m_in_horn[NUM_HANDS] = { true, true };   // no honk on first sight
     float m_horn_wait = 0.0f;
-    float m_prev_theta[NUM_HANDS] = { 0, 0 };
+    WheelTrack m_track;
     float m_angle = 0.0f;          // degrees, clockwise = right turn
     float m_steer = 0.0f;          // output, -1..1, positive = right
     float m_last_tick_angle = 0.0f;
@@ -88,6 +89,8 @@ public:
     bool isGrabbed(int hand) const { return m_grabbed[hand]; }
     bool isAnyHandGrabbing() const { return m_grabbed[0] || m_grabbed[1]; }
     float getAngleDeg() const { return m_angle; }
+    /** Wheel centre in cockpit (kart local) space. */
+    const irr::core::vector3df& getCenter() const { return m_center; }
     bool isWheelMode() const;
     bool isValid() const { return m_valid; }
     /** Seat-space position (like a tracked hand) of a point on the rim,

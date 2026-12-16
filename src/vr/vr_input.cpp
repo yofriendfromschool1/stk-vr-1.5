@@ -479,6 +479,8 @@ void VRInput::updateSim(float dt)
     VRWheel* wheel = VRWheel::get();
     // Simulated hands holding the wheel. Scripts for tests:
     //   STK_VR_SIM_WHEEL=<deg>  grab, then turn that far clockwise
+    //   STK_VR_SIM_WHEEL_BACK=<s>  bring the hands back to straight then
+    //   STK_VR_SIM_DRIFT=1      hold drift (X) for half of every 3 s
     //   STK_VR_SIM_HORN=1       right hand taps the horn pad every 2 s
     //   STK_VR_SIM_DRIVE=1      accelerate
     //   STK_VR_SIM_STICK=<x>    left thumbstick X
@@ -490,8 +492,11 @@ void VRInput::updateSim(float dt)
         race_time += dt;
     const float t = (float)vr->getFrameCounter() / 60.0f;
     const char* turn_env = getenv("STK_VR_SIM_WHEEL");
-    const float turn = turn_env ? (float)atof(turn_env) *
+    float turn = turn_env ? (float)atof(turn_env) *
         std::max(0.0f, std::min(1.0f, race_time - 2.0f)) : 0.0f;
+    if (const char* back = getenv("STK_VR_SIM_WHEEL_BACK"))
+        turn *= 1.0f - std::max(0.0f, std::min(1.0f,
+                            race_time - (float)atof(back)));
     for (int s = 0; s < NUM_HANDS; s++)
     {
         HandState& h = m_hands[s];
@@ -522,6 +527,8 @@ void VRInput::updateSim(float dt)
     // They go through the very same virtual gamepad as real controllers.
     if (getenv("STK_VR_SIM_DRIVE"))
         m_buttons[HAND_RIGHT].trigger = 1.0f;
+    if (getenv("STK_VR_SIM_DRIFT"))
+        m_buttons[HAND_LEFT].primary = fmodf(race_time, 3.0f) < 1.5f;
     if (const char* stick = getenv("STK_VR_SIM_STICK"))
         m_buttons[HAND_LEFT].stick_x = race_time > 2.0f ? (float)atof(stick) : 0.0f;
     if (getenv("STK_VR_SIM_FIRE"))
