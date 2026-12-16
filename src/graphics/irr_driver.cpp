@@ -2242,6 +2242,7 @@ void IrrDriver::update(float dt, bool is_loading)
         {
             renderNetworkDebug();
         }
+        VR::presentGUI();   // menus on the floating VR screen
         m_video_driver->endScene();
 #endif
     }

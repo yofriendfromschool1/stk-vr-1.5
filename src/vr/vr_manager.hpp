@@ -167,6 +167,7 @@ public:
     bool acquireEye(int eye, unsigned& fbo);
     void releaseEye(int eye);
     void setEyesRendered() { m_eyes_rendered = true; }
+    bool areEyesRendered() const { return m_eyes_rendered; }
     /** Builds an Irrlicht (left handed, D3D style depth) asymmetric
      *  projection matrix from the eye's field of view. */
     irr::core::matrix4 getProjection(int eye, float znear, float zfar) const;

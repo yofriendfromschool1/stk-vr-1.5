@@ -45,6 +45,7 @@
 #include "tracks/track.hpp"
 #include "utils/profiler.hpp"
 #include "utils/string_utils.hpp"
+#include "vr/vr_hooks.hpp"
 
 #include "../../lib/irrlicht/source/Irrlicht/CSceneManager.h"
 #include "../../lib/irrlicht/source/Irrlicht/os.h"
@@ -825,6 +826,7 @@ void ShaderBasedRenderer::render(float dt, bool is_loading)
     drawDebugMeshes();
 #endif
 
+    VR::presentGUI();   // flat GUI/race view on the floating VR screen
     PROFILER_PUSH_CPU_MARKER("EndScene", 0x45, 0x75, 0x45);
     irr_driver->getVideoDriver()->endScene();
     PROFILER_POP_CPU_MARKER();

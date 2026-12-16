@@ -28,6 +28,11 @@
 #include "states_screens/dialogs/message_dialog.hpp"
 #include "states_screens/main_menu_screen.hpp"
 
+#include "vr/vr_hooks.hpp"
+#ifdef ENABLE_OPENXR
+#include "vr/vr_settings_screen.hpp"
+#endif
+
 #include <IrrlichtDevice.h>
 
 using namespace GUIEngine;
@@ -130,6 +135,12 @@ void OptionsScreenUI::init()
 {
     Screen::init();
     OptionsCommon::setTabStatus();
+
+#ifndef ENABLE_OPENXR
+    // VR settings only exist in builds with -DUSE_OPENXR=ON
+    if (Widget* vr_button = getWidget("vr_settings"))
+        vr_button->setVisible(false);
+#endif
 
     bool in_game = StateManager::get()->getGameState() == GUIEngine::INGAME_MENU;
 
@@ -410,6 +421,12 @@ void OptionsScreenUI::eventCallback(Widget* widget, const std::string& name, con
     {
         StateManager::get()->escapePressed();
     }
+#ifdef ENABLE_OPENXR
+    else if (name == "vr_settings")
+    {
+        StateManager::get()->pushScreen(VRSettingsScreen::getInstance());
+    }
+#endif
     else if (name == "base_skinchoice")
     {
         m_active_base_skin = m_base_skin_selector->getStringValue();

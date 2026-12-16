@@ -17,6 +17,7 @@
 
 #include "config/user_config.hpp"
 #include "vr/vr_manager.hpp"
+#include "vr/vr_ui_quad.hpp"
 #include "utils/log.hpp"
 
 namespace VR
@@ -56,6 +57,9 @@ void endFrame(bool gui_visible)
         return;
     vr->endFrame();
 }   // endFrame
+
+// ----------------------------------------------------------------------------
+void presentGUI() { UIQuad::present(); }
 
 }   // namespace VR
 

@@ -31,12 +31,16 @@ void beginFrame();
 /** Once per IrrDriver::update, right before the window buffer swap. Copies
  *  the 2D GUI into the headset and submits the frame. */
 void endFrame(bool gui_visible);
+/** Right before the window buffer swap: put the flat 2D GUI on the floating
+ *  VR quad (menus, pause, results, lobby, VR settings ...). */
+void presentGUI();
 #else
 inline bool init(bool) { return false; }
 inline void shutdown() {}
 inline bool isActive() { return false; }
 inline void beginFrame() {}
 inline void endFrame(bool) {}
+inline void presentGUI() {}
 #endif
 }   // namespace VR
 
