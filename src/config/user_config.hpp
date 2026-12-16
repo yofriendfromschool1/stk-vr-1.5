@@ -586,9 +586,9 @@ namespace UserConfigParams
             &m_vr_group, "Haptic intensity 0 (off) to 1.5") );
 
     PARAM_PREFIX IntUserConfigParam          m_vr_bumps
-            PARAM_DEFAULT( IntUserConfigParam(1, "vr_bumps",
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_bumps",
             &m_vr_group,
-            "Cockpit camera motion: 0 = off (stabilised), 1 = low, 2 = medium, 3 = full") );
+            "Extra cockpit jolt on impacts: 0 = off (head locked to the kart), 1 = low, 2 = medium, 3 = full") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_lookback_yaw
             PARAM_DEFAULT( FloatUserConfigParam(115.0f, "vr_lookback_yaw",

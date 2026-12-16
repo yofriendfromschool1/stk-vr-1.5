@@ -40,11 +40,6 @@ namespace Tuning
     const float BUMP_ZETA         = 0.45f;
     /** Max vertical camera displacement from bumps (metres, at "Full"). */
     const float BUMP_MAX_Y        = 0.045f;
-    /** Degrees of cabin pitch per m/s^2 of longitudinal acceleration. */
-    const float PITCH_PER_ACCEL   = 0.30f;
-    /** Degrees of cabin roll per m/s^2 of lateral acceleration. */
-    const float ROLL_PER_ACCEL    = 0.22f;
-    const float MAX_TILT_DEG      = 4.5f;
     /** Near clip plane for the eye cameras. STK's own camera uses 1 m, which
      *  (with its D3D style depth range) would clip anything closer than half
      *  a metre: hands, wheel and the dashboard all live inside that. */
@@ -54,8 +49,8 @@ namespace Tuning
 }
 
 /** Everything about "where is the driver's head" in the kart: the seated
- *  first-person anchor, the comfort (cockpit bump) solver and the head yaw
- *  look-back detector. Purely visual/client side: it only *reads* kart state
+ *  first-person anchor locked to the visual chassis, an optional extra jolt
+ *  and the head yaw look-back detector. Purely visual/client side: it only *reads* kart state
  *  and never feeds anything back into the simulation. */
 class VRCamera
 {
@@ -64,24 +59,21 @@ private:
     float m_len = 1.4f, m_width = 0.8f, m_height = 0.9f;
     irr::core::vector3df m_eye_local;       // kart space (right, up, fwd)
 
-    // World frame of the cockpit after comfort processing
+    // World frame of the cockpit: the kart's visual chassis, unfiltered
     bool m_valid = false;
     irr::core::vector3df m_origin;          // kart origin (world)
     irr::core::vector3df m_right, m_up, m_fwd;
-    irr::core::vector3df m_kart_fwd, m_kart_up;   // raw kart orientation
 
-    // Comfort solver state
-    float m_origin_y_filtered = 0.0f;
+    // Jolt spring and haptics telemetry
     bool m_have_prev = false;
     irr::core::vector3df m_prev_vel_local;
     float m_prev_vy = 0.0f;
     bool m_prev_grounded = true;
     float m_bump_y = 0.0f, m_bump_vy = 0.0f;
     float m_bump_y_scaled = 0.0f, m_yaw_rate = 0.0f;
-    float m_pitch_dyn = 0.0f, m_roll_dyn = 0.0f;   // degrees
     float m_impact = 0.0f;                  // for haptics (0..1, consumed)
     float m_roughness = 0.0f;               // terrain roughness (0..1)
-    float m_speed = 0.0f, m_accel_long = 0.0f, m_accel_lat = 0.0f;
+    float m_speed = 0.0f;
     bool m_grounded = true;
     float m_noise_t = 0.0f;
     const AbstractKart* m_kart = NULL;

@@ -424,7 +424,7 @@ void OptionsScreenUI::eventCallback(Widget* widget, const std::string& name, con
 #ifdef ENABLE_OPENXR
     else if (name == "vr_settings")
     {
-        StateManager::get()->pushScreen(VRSettingsScreen::getInstance());
+        VRSettingsScreen::open();
     }
 #endif
     else if (name == "base_skinchoice")

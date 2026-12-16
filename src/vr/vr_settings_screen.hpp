@@ -25,9 +25,17 @@ class VRSettingsScreen : public GUIEngine::Screen,
                          public GUIEngine::ScreenSingleton<VRSettingsScreen>
 {
     VRSettingsScreen();
+    /** The options page to go back to when opened during a race. */
+    GUIEngine::Screen* m_return_to = NULL;
 public:
     friend class GUIEngine::ScreenSingleton<VRSettingsScreen>;
 
+    /** Opens the page without leaving the in-game menu state when a race
+     *  is running (a plain push would switch STK to the main menu state). */
+    static void open();
+
+    virtual MusicInformation* getMusic() const OVERRIDE;
+    virtual bool onEscapePressed() OVERRIDE;
     virtual void loadedFromFile() OVERRIDE {}
     virtual void init() OVERRIDE;
     virtual void tearDown() OVERRIDE;

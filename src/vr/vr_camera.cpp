@@ -19,6 +19,7 @@
 #include "graphics/material.hpp"
 #include "karts/abstract_kart.hpp"
 #include "physics/btKart.hpp"
+#include "utils/log.hpp"
 #include "utils/vec3.hpp"
 
 #include <algorithm>
@@ -102,32 +103,32 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     else
         resetEyeAnchorToDefault();
 
-    const int level = UserConfigParams::m_vr_bumps;
-    const float scale = comfortScale(level);
-
-    // ---- raw kart frame (smoothed transform: no physics step jitter) -----
-    const btTransform& tr = kart->getSmoothedTrans();
-    const btMatrix3x3& basis = tr.getBasis();
-    vector3df kfwd((float)basis.getColumn(2).x(), (float)basis.getColumn(2).y(),
-                   (float)basis.getColumn(2).z());
-    vector3df kup((float)basis.getColumn(1).x(), (float)basis.getColumn(1).y(),
-                  (float)basis.getColumn(1).z());
-    kfwd = safeNormalized(kfwd, vector3df(0, 0, 1));
-    kup = safeNormalized(kup, vector3df(0, 1, 0));
-    vector3df kright = safeNormalized(kup.crossProduct(kfwd), vector3df(1, 0, 0));
-    m_kart_fwd = kfwd;
-    m_kart_up = kup;
-
+    // ---- the visual chassis -----------------------------------------------
+    // Exactly the transform the kart model is drawn with this frame
+    // (Kart::updateGraphics: smoothed physics, slope pitch and roll, lean,
+    // drift yaw and the hop). The cockpit is rigidly attached to it: any
+    // filtering here would move the head through the bodywork.
     irr::scene::ISceneNode* node = kart->getNode();
-    vector3df origin = node ? node->getAbsolutePosition() :
-        vector3df((float)tr.getOrigin().x(), (float)tr.getOrigin().y(),
-                  (float)tr.getOrigin().z());
+    if (!node)
+        return;
+    node->updateAbsolutePosition();
+    const irr::core::matrix4& nm = node->getAbsoluteTransformation();
+    const vector3df right = safeNormalized(vector3df(nm[0], nm[1], nm[2]),
+                                           vector3df(1, 0, 0));
+    const vector3df up = safeNormalized(vector3df(nm[4], nm[5], nm[6]),
+                                        vector3df(0, 1, 0));
+    const vector3df fwd = safeNormalized(vector3df(nm[8], nm[9], nm[10]),
+                                         vector3df(0, 0, 1));
+    m_right = right;
+    m_up = up;
+    m_fwd = fwd;
+    m_origin = nm.getTranslation();
 
     // ---- kinematics in kart space ----------------------------------------
     const Vec3& vel = kart->getVelocity();
     vector3df vworld((float)vel.x(), (float)vel.y(), (float)vel.z());
-    vector3df vlocal(vworld.dotProduct(kright), vworld.dotProduct(kup),
-                     vworld.dotProduct(kfwd));
+    vector3df vlocal(vworld.dotProduct(right), vworld.dotProduct(up),
+                     vworld.dotProduct(fwd));
     m_speed = vlocal.Z;
     const bool grounded = kart->isOnGround();
     float yaw_rate = 0.0f;
@@ -136,16 +137,6 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     m_yaw_rate = yaw_rate;
     if (m_have_prev)
     {
-        float inv = 1.0f / dt;
-        float a_long = (vlocal.Z - m_prev_vel_local.Z) * inv;
-        // centripetal acceleration from yaw rate is smoother than dv/dt
-        float a_lat = -yaw_rate * vlocal.Z;
-        float dvy = (vworld.Y - m_prev_vy) * inv;
-        // low-pass the accelerations so a single physics tick is not a jerk
-        const float k = std::min(1.0f, dt * 8.0f);
-        m_accel_long += (a_long - m_accel_long) * k;
-        m_accel_lat += (a_lat - m_accel_lat) * k;
-
         // landing / collision: sudden vertical or longitudinal change
         float vy_change = vworld.Y - m_prev_vy;
         if (grounded && !m_prev_grounded && m_prev_vy < -2.0f)
@@ -160,7 +151,6 @@ void VRCamera::update(float dt, const AbstractKart* kart)
         float dlong = vlocal.Z - m_prev_vel_local.Z;
         if (dlong < -4.0f)   // a sudden loss of speed that brakes can't do
             m_impact = std::max(m_impact, std::min(1.0f, -dlong / 14.0f));
-        (void)dvy;
     }
     m_prev_vel_local = vlocal;
     m_prev_vy = vworld.Y;
@@ -186,58 +176,10 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     m_bump_vy += acc * dt;
     m_bump_y += m_bump_vy * dt;
     m_bump_y = std::max(-Tuning::BUMP_MAX_Y, std::min(Tuning::BUMP_MAX_Y, m_bump_y));
-    m_bump_y_scaled = m_bump_y * rigScale();
+    // Optional extra jolt on top of the locked cockpit (off by default).
+    m_bump_y_scaled = m_bump_y * rigScale() *
+                      comfortScale(UserConfigParams::m_vr_bumps);
 
-    // ---- dynamic cabin tilt ------------------------------------------------
-    float target_pitch = -m_accel_long * Tuning::PITCH_PER_ACCEL;
-    float target_roll = m_accel_lat * Tuning::ROLL_PER_ACCEL;
-    target_pitch = std::max(-Tuning::MAX_TILT_DEG, std::min(Tuning::MAX_TILT_DEG, target_pitch));
-    target_roll = std::max(-Tuning::MAX_TILT_DEG, std::min(Tuning::MAX_TILT_DEG, target_roll));
-    const float kt = std::min(1.0f, dt * 5.0f);
-    m_pitch_dyn += (target_pitch - m_pitch_dyn) * kt;
-    m_roll_dyn += (target_roll - m_roll_dyn) * kt;
-
-    // ---- comfort frame: horizon locked ... full kart orientation ----------
-    const float follow_pr = level == 0 ? 0.0f : (level == 1 ? 0.25f :
-                            (level == 2 ? 0.5f : 1.0f));
-    vector3df fwd_flat = safeNormalized(vector3df(kfwd.X, 0, kfwd.Z),
-                                        vector3df(0, 0, 1));
-    vector3df fwd = safeNormalized(fwd_flat * (1.0f - follow_pr) + kfwd * follow_pr,
-                                   fwd_flat);
-    vector3df up = safeNormalized(vector3df(0, 1, 0) * (1.0f - follow_pr) +
-                                  kup * follow_pr, vector3df(0, 1, 0));
-    vector3df right = safeNormalized(up.crossProduct(fwd), kright);
-    up = safeNormalized(fwd.crossProduct(right), up);
-    if (scale > 0.0f)
-    {
-        fwd = rotateAbout(fwd, right, -m_pitch_dyn * scale * DEG);
-        up = rotateAbout(up, right, -m_pitch_dyn * scale * DEG);
-        up = rotateAbout(up, fwd, m_roll_dyn * scale * DEG);
-        right = safeNormalized(up.crossProduct(fwd), right);
-    }
-    m_right = right;
-    m_up = up;
-    m_fwd = fwd;
-
-    // Vertical stabilisation of the origin: heavy smoothing when comfort is
-    // set to Off/Low, so graphical jump offsets and jolts do not shake the
-    // head. Full leaves the raw node position.
-    if (!m_valid && m_origin_y_filtered == 0.0f)
-        m_origin_y_filtered = origin.Y;
-    static const float taus[4] = { 0.40f, 0.14f, 0.06f, 0.0f };
-    const float tau = taus[std::max(0, std::min(3, level))];
-    if (tau > 0.0f)
-        m_origin_y_filtered += (origin.Y - m_origin_y_filtered) *
-                               std::min(1.0f, dt / tau);
-    else
-        m_origin_y_filtered = origin.Y;
-    // never let the filter run away on teleports/rescues
-    if (std::fabs(m_origin_y_filtered - origin.Y) > 1.5f)
-        m_origin_y_filtered = origin.Y;
-    origin.Y = m_origin_y_filtered;
-    m_origin = origin;
-
-    // eye anchor follows the live seat height setting unless overridden
     m_valid = true;
 
     // ---- head yaw relative to kart heading (seat space is aligned) --------
@@ -249,6 +191,33 @@ void VRCamera::update(float dt, const AbstractKart* kart)
         m_looking_back = true;
     else if (ay < thr - Tuning::LOOKBACK_HYST)
         m_looking_back = false;
+
+    // Developer aid: how far the eye anchor is from where the chassis says it
+    // should be, and the chassis attitude, once a second.
+    static const bool debug = getenv("STK_VR_DEBUG_CAMERA") != NULL;
+    if (debug)
+    {
+        static float wait = 0.0f, worst = 0.0f, hop = 0.0f;
+        irr::core::matrix4 inverse;
+        nm.getInverse(inverse);
+        vector3df local = getEyeAnchorWorld();
+        inverse.transformVect(local);
+        const vector3df scale = node->getScale();
+        local *= scale;
+        worst = std::max(worst, (local - m_eye_local).getLength());
+        hop = std::max(hop, m_origin.Y -
+                       (float)kart->getSmoothedTrans().getOrigin().y());
+        wait += dt;
+        if (wait >= 1.0f)
+        {
+            Log::info("VRCamera", "anchor error %.5f m, pitch %.1f deg, "
+                      "node above physics %.3f m, speed %.1f", worst,
+                      asinf(std::max(-1.0f, std::min(1.0f, fwd.Y))) / DEG,
+                      hop, m_speed);
+            wait = worst = 0.0f;
+            hop = -10.0f;
+        }
+    }
 }   // update
 
 // ----------------------------------------------------------------------------

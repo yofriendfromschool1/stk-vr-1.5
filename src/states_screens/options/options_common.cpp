@@ -47,8 +47,8 @@ namespace OptionsCommon
 #ifdef ENABLE_OPENXR
 		else if (selected_tab == "tab_vr")
 		{
-			// pushed (not replaced) so "back" returns to the options
-			StateManager::get()->pushScreen(VRSettingsScreen::getInstance());
+			// "back" returns to the options
+			VRSettingsScreen::open();
 			return;
 		}
 #endif

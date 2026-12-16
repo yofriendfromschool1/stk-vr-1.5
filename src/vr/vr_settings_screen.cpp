@@ -17,6 +17,7 @@
 
 #include "config/user_config.hpp"
 #include "guiengine/widgets/spinner_widget.hpp"
+#include "modes/world.hpp"
 #include "states_screens/state_manager.hpp"
 #include "utils/string_utils.hpp"
 
@@ -122,7 +123,7 @@ const std::vector<Row>& rows()
     r.push_back(floatRow("vr_haptics", UserConfigParams::m_vr_haptics,
         0.0f, 150.0f, 10.0f, "%", 0.01f));
     r.push_back(enumRow("vr_bumps", UserConfigParams::m_vr_bumps,
-        { L"Off (stabilised)", L"Low", L"Medium", L"Full" }));
+        { L"Off", L"Low", L"Medium", L"Full" }));
     r.push_back(floatRow("vr_lookback_yaw", UserConfigParams::m_vr_lookback_yaw,
         90.0f, 170.0f, 5.0f, " deg"));
     r.push_back(floatRow("vr_seat_height", UserConfigParams::m_vr_seat_height,
@@ -163,6 +164,41 @@ const std::vector<Row>& rows()
 VRSettingsScreen::VRSettingsScreen() : Screen("vr_settings.stkgui")
 {
 }   // VRSettingsScreen
+
+// ----------------------------------------------------------------------------
+void VRSettingsScreen::open()
+{
+    VRSettingsScreen* screen = getInstance();
+    StateManager* sm = StateManager::get();
+    if (sm->getGameState() == GUIEngine::INGAME_MENU)
+    {
+        screen->m_return_to = GUIEngine::getCurrentScreen();
+        sm->replaceTopMostScreen(screen);
+    }
+    else
+    {
+        screen->m_return_to = NULL;
+        sm->pushScreen(screen);
+    }
+}   // open
+
+// ----------------------------------------------------------------------------
+/** During a race the race music (or silence) stays as it is. */
+MusicInformation* VRSettingsScreen::getMusic() const
+{
+    return World::getWorld() ? NULL : Screen::getMusic();
+}   // getMusic
+
+// ----------------------------------------------------------------------------
+bool VRSettingsScreen::onEscapePressed()
+{
+    if (!m_return_to)
+        return true;            // main menu: pop back to the options
+    GUIEngine::Screen* back_to = m_return_to;
+    m_return_to = NULL;
+    StateManager::get()->replaceTopMostScreen(back_to);
+    return false;
+}   // onEscapePressed
 
 // ----------------------------------------------------------------------------
 void VRSettingsScreen::init()

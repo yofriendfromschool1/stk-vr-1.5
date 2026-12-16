@@ -48,13 +48,20 @@ namespace VR
 /** New defaults must also reach existing configs, once. */
 static void migrateConfig()
 {
-    if (UserConfigParams::m_vr_config_version >= 2)
-        return;
-    UserConfigParams::m_vr_mirror = true;
-    UserConfigParams::m_vr_hud_mode = 0;
-    if (std::fabs((float)UserConfigParams::m_vr_wheel_lock - 120.0f) < 0.5f)
-        UserConfigParams::m_vr_wheel_lock = 125.0f;
-    UserConfigParams::m_vr_config_version = 2;
+    const int version = UserConfigParams::m_vr_config_version;
+    if (version < 2)
+    {
+        UserConfigParams::m_vr_mirror = true;
+        UserConfigParams::m_vr_hud_mode = 0;
+        if (std::fabs((float)UserConfigParams::m_vr_wheel_lock - 120.0f) < 0.5f)
+            UserConfigParams::m_vr_wheel_lock = 125.0f;
+    }
+    // the camera is now locked to the chassis; extra jolts are opt-in
+    if (version < 3)
+    {
+        UserConfigParams::m_vr_bumps = 0;
+        UserConfigParams::m_vr_config_version = 3;
+    }
 }   // migrateConfig
 
 // ----------------------------------------------------------------------------
@@ -192,7 +199,10 @@ void presentGUI()
     if (vr && vr->isSim())
     {
         const irr::core::dimension2du s = irr_driver->getActualScreenSize();
-        vr->presentSim(s.Width, s.Height, !UIQuad::isMenuVisible());
+        // STK_VR_SIM_DOCK: show the eye views even while a menu is up, with
+        // the menu drawn on the docked dashboard screen
+        static const bool dock = getenv("STK_VR_SIM_DOCK") != NULL;
+        vr->presentSim(s.Width, s.Height, dock || !UIQuad::isMenuVisible());
     }
 }
 
