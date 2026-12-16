@@ -910,6 +910,9 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     bool hud_done = false;
     if (!menu_visible)
         hud_done = VR::Stereo::captureHUD(camera, rg, dt);
+    else
+        VR::Stereo::hideHUD();
+    VR::Stereo::updateDashboard(camera);
 
     const bool is_race = StateManager::get()->getGameState() == GUIEngine::GAME;
     const core::matrix4 saved_projection = camnode->getProjectionMatrix();

@@ -28,6 +28,7 @@
 #include <ge_animation.hpp>
 
 #include <algorithm>
+#include <set>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -255,6 +256,7 @@ void VRAvatar::scan()
 void VRAvatar::findWheel()
 {
     m_wheel_found = false;
+    m_steer_joint = -1;
     SP::SPMesh* mesh = m_node ? m_node->getSPM() : NULL;
     matrix4 to_kart;
     if (!mesh || !meshToKart(to_kart))
@@ -273,6 +275,7 @@ void VRAvatar::findWheel()
     }
     if (global < 0)
         return;
+    m_steer_joint = global;
     std::vector<vector3df> pts;
     for (unsigned b = 0; b < mesh->getMeshBufferCount(); b++)
     {
@@ -300,6 +303,59 @@ void VRAvatar::findWheel()
               "radius %.2f", m_ident.c_str(), centre.X, centre.Y, centre.Z,
               m_wheel_radius);
 }   // findWheel
+
+// ----------------------------------------------------------------------------
+void VRAvatar::getBodyTriangles(std::vector<vector3df>& out) const
+{
+    out.clear();
+    SP::SPMesh* mesh = m_node ? m_node->getSPM() : NULL;
+    matrix4 to_kart;
+    if (!mesh || !meshToKart(to_kart))
+        return;
+    std::set<int> skip;
+    if (m_steer_joint >= 0)
+        skip.insert(m_steer_joint);
+    if (m_driver)
+    {
+        int offset = 0;
+        const std::vector<GE::Armature>& arms = mesh->getArmatures();
+        for (unsigned a = 0; a < m_armature_index && a < arms.size(); a++)
+            offset += (int)arms[a].m_joint_used;
+        for (int j : m_rig.head_parts)
+            skip.insert(offset + j);
+        for (const Rig::Arm& arm : m_rig.arm)
+        {
+            for (const std::vector<int>* part :
+                 { &arm.upper, &arm.lower, &arm.hand })
+                for (int j : *part)
+                    skip.insert(offset + j);
+        }
+    }
+    for (unsigned b = 0; b < mesh->getMeshBufferCount(); b++)
+    {
+        SP::SPMeshBuffer* mb = mesh->getSPMeshBuffer(b);
+        const video::S3DVertexSkinnedMesh* v = mb->getSPMVertex();
+        const u16* index = mb->getIndices();
+        const unsigned vertices = mb->getVertexCount();
+        for (unsigned i = 0; i + 2 < mb->getIndexCount(); i += 3)
+        {
+            vector3df p[3];
+            bool solid = true;
+            for (int k = 0; k < 3 && solid; k++)
+            {
+                const unsigned n = index[i + k];
+                solid = n < vertices && !skip.count(v[n].m_joint_idx[0]);
+                if (solid)
+                {
+                    p[k] = v[n].m_position;
+                    to_kart.transformVect(p[k]);
+                }
+            }
+            if (solid)
+                out.insert(out.end(), p, p + 3);
+        }
+    }
+}   // getBodyTriangles
 
 // ----------------------------------------------------------------------------
 bool VRAvatar::getSteeringWheel(vector3df& center, float& radius) const

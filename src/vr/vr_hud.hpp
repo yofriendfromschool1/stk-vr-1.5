@@ -25,17 +25,13 @@ namespace VR
 {
 namespace Tuning
 {
-    /** Dashboard panel centre relative to the eye anchor (m), before the
-     *  user's height / distance offsets. Sits just above the steering
-     *  column, in the lower field of view. */
-    const float HUD_DOWN         = 0.17f;
-    const float HUD_FWD          = 0.48f;
-    /** Panel width (m) at HUD scale 1.0 and curvature radius (m). The panel
-     *  is HUD_PANEL_W x HUD_PANEL_H pixels. */
-    const float HUD_WIDTH        = 0.38f;
+    /** Head up message area relative to the eye anchor (m) and its width at
+     *  HUD scale 1.0. The panel is HUD_PANEL_W x HUD_PANEL_H pixels. */
+    const float HUD_DOWN         = 0.01f;
+    const float HUD_FWD          = 0.90f;
+    const float HUD_WIDTH        = 0.66f;
     const unsigned HUD_PANEL_W   = 1024;
     const unsigned HUD_PANEL_H   = 512;
-    const float HUD_CURVE_RADIUS = 1.0f;
     /** Floating HUD (stereo layer) size/distance in metres. */
     const float HUD_FLOAT_WIDTH  = 1.5f;
     const float HUD_FLOAT_DIST   = 1.4f;
@@ -45,10 +41,10 @@ namespace Tuning
  *  timer, speed, nitro, drift charge, countdown, wrong-way and race
  *  messages: everything RaceGUI already renders from live race state) is
  *  drawn once per frame into an offscreen RGBA texture of the window's size.
- *  Its corners and centre are then packed into a compact panel, shown on a
- *  curved 3D quad above the steering column in both eye passes (3D
- *  Dashboard), or on a floating stereo layer. Read only: no gameplay state is
- *  modified. */
+ *  In 3D Dashboard mode the instruments are built into the cockpit by VRDash
+ *  and only the centre messages of this texture are shown, head up. The
+ *  floating mode packs its corners and centre into a compact panel on a
+ *  stereo layer. Read only: no gameplay state is modified. */
 class VRHud
 {
 private:
@@ -59,7 +55,7 @@ private:
     bool m_floating_ready = false;
     static VRHud* s_instance;
     bool ensure(unsigned w, unsigned h);
-    void compose();
+    void compose(bool head_up);
     void release();
 
 public:
@@ -74,7 +70,10 @@ public:
     /** Renders the HUD (and STK's global race GUI) into the offscreen
      *  target instead of the window. Returns false when the HUD is off. */
     bool capture(Camera* camera, RaceGUIBase* gui, float dt);
-    /** Dashboard mode: draw the panel in the current eye pass. */
+    /** Menus are up: don't keep showing the last race messages. */
+    void invalidate() { m_valid = false; }
+    /** Dashboard mode: STK's centre messages (countdown, wrong way ...) as a
+     *  head up display above the dash. Floating mode: the fallback panel. */
     void drawDashboard(const GL::EyeMatrices& m);
     bool isValid() const { return m_valid; }
 };   // VRHud

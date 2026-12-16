@@ -21,6 +21,7 @@
 #include "guiengine/screen_keyboard.hpp"
 #include "modes/world.hpp"
 #include "states_screens/state_manager.hpp"
+#include "vr/vr_dash.hpp"
 #include "vr/vr_manager.hpp"
 
 namespace VR
@@ -47,6 +48,8 @@ void UIQuad::present()
     if (vr->areEyesRendered() && !isMenuVisible())
         return;
     const irr::core::dimension2du size = irr_driver->getActualScreenSize();
+    vr->setUIDock(vr->areEyesRendered(), irr::core::vector3df(0.0f,
+                  -Tuning::DOCK_DOWN, Tuning::DOCK_FWD), Tuning::DOCK_WIDTH);
     vr->presentFlatGUI(size.Width, size.Height);
 }   // present
 

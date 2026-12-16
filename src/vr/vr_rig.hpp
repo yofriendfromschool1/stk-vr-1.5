@@ -77,7 +77,7 @@ inline std::string baseName(const std::string& s)
     for (;;)
     {
         size_t i = n.size();
-        while (i > 0 && isdigit((unsigned char)n[i - 1])) i--;
+        while (i > 0 && std::isdigit((unsigned char)n[i - 1])) i--;
         if (i == n.size() || i == 0)
             return n;
         if (n[i - 1] == '.' || n[i - 1] == '_' || n[i - 1] == '-')
@@ -100,7 +100,7 @@ inline int sideByName(const std::string& name)
     if (n.size() < 2) return 0;
     const char last = n[n.size() - 1], prev = n[n.size() - 2];
     const bool sep = prev == '.' || prev == '-' || prev == '_' ||
-                     isdigit((unsigned char)prev);
+                     std::isdigit((unsigned char)prev);
     if (!sep) return 0;
     return last == 'l' ? -1 : (last == 'r' ? 1 : 0);
 }

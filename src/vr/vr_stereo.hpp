@@ -43,6 +43,10 @@ void resetViewport(unsigned w, unsigned h);
     /** Draws STK's race HUD (and the global race GUI) into the cockpit HUD
      *  texture instead of the window. Returns false if the HUD is off. */
     bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt);
+    /** Menus are up: drop the head up messages. */
+    void hideHUD();
+    /** Redraws the dashboard instruments; call before the eye passes. */
+    void updateDashboard(Camera* camera);
     /** Rear-view mirror pass; call before the eye loop. The renderer must
      *  save/restore its RTT pointer around this call. */
     void updateMirror(float dt);

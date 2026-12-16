@@ -121,6 +121,9 @@ private:
     bool m_ui_ready = false;
     bool m_hud_ready = false;
     bool m_ui_placed = false;
+    bool m_dock = false, m_docked = false;
+    irr::core::vector3df m_dock_offset;
+    float m_dock_width = 0.8f;
     XrPosef m_ui_pose;
     float m_ui_width_m = 2.4f, m_ui_height_m = 1.35f;
     float m_hud_opacity = 1.0f;
@@ -141,6 +144,8 @@ private:
     bool acquire(Swapchain& sc, unsigned& fbo_out);
     void release(Swapchain& sc);
     void handleStateChange(const XrEventDataSessionStateChanged& e);
+    XrPosef seatQuadPose(const irr::core::vector3df& offset) const;
+    static constexpr float FLOATING_UI_WIDTH = 2.4f;
     static XrPosef quadPoseInFront(const Pose& head, float dist,
                                    float height_offset);
 
@@ -208,6 +213,15 @@ public:
     void placeHUDQuad(const XrPosef& relative_to_head_space, float w, float h,
                       float opacity);
     void hideGUI() { m_ui_ready = false; }
+    /** While a race is in view, menus sit on a screen in the dashboard
+     *  instead of floating: `offset` from the driver's eye (m, seat space:
+     *  right, up, forward). */
+    void setUIDock(bool docked, const irr::core::vector3df& offset,
+                   float width)
+    { m_dock = docked; m_dock_offset = offset; m_dock_width = width; }
+    /** The last menu picture (used by the headset simulation). */
+    unsigned getUITexture() const
+    { return m_ui.images.empty() ? 0 : m_ui.images[m_ui.acquired]; }
     void invalidatePlacement() { m_ui_placed = false; }
 
     // ---- recentre / seat ------------------------------------------------

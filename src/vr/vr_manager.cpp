@@ -18,6 +18,7 @@
 #include "config/user_config.hpp"
 #include "graphics/gl_headers.hpp"
 #include "utils/log.hpp"
+#include "vr/vr_gl.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -263,6 +264,33 @@ bool VRManager::initSession()
 }   // initSession
 
 // ----------------------------------------------------------------------------
+/** Attaches the depth buffer shared by a swapchain's framebuffers (creating it
+ *  for the first) to the bound framebuffer: 24 bit, or 16 bit where the driver
+ *  does not accept that. */
+static void attachDepth(unsigned& rb, unsigned w, unsigned h)
+{
+    const bool create = rb == 0;
+    if (create)
+        glGenRenderbuffers(1, &rb);
+    static const GLenum formats[2] = { GL_DEPTH_COMPONENT24,
+                                       GL_DEPTH_COMPONENT16 };
+    for (int i = 0; i < 2; i++)
+    {
+        if (create)
+        {
+            glBindRenderbuffer(GL_RENDERBUFFER, rb);
+            glRenderbufferStorage(GL_RENDERBUFFER, formats[i], w, h);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        }
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                  GL_RENDERBUFFER, rb);
+        if (!create || glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
+                       GL_FRAMEBUFFER_COMPLETE)
+            return;
+    }
+}   // attachDepth
+
+// ----------------------------------------------------------------------------
 bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
                                 bool with_depth, const char* name)
 {
@@ -279,21 +307,13 @@ bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
         sc.images.push_back(tex);
         sc.width = w;
         sc.height = h;
-        if (with_depth)
-        {
-            glGenRenderbuffers(1, &sc.depth_rb);
-            glBindRenderbuffer(GL_RENDERBUFFER, sc.depth_rb);
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-            glBindRenderbuffer(GL_RENDERBUFFER, 0);
-        }
         GLuint fbo = 0;
         glGenFramebuffers(1, &fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                GL_TEXTURE_2D, tex, 0);
         if (with_depth)
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER,
-                GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sc.depth_rb);
+            attachDepth(sc.depth_rb, w, h);
         sc.fbos.push_back(fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         return true;
@@ -314,13 +334,6 @@ bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
     sc.height = h;
     sc.images = m_platform->enumerateImages(sc.handle);
 
-    if (with_depth)
-    {
-        glGenRenderbuffers(1, &sc.depth_rb);
-        glBindRenderbuffer(GL_RENDERBUFFER, sc.depth_rb);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-        glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    }
     for (uint32_t tex : sc.images)
     {
         GLuint fbo = 0;
@@ -329,10 +342,8 @@ bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
                                GL_TEXTURE_2D, tex, 0);
         if (with_depth)
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER,
-                GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, sc.depth_rb);
-        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            Log::warn("VR", "Incomplete %s swapchain framebuffer", name);
+            attachDepth(sc.depth_rb, w, h);
+        GL::checkFramebuffer(name, w, h);
         sc.fbos.push_back(fbo);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -447,6 +458,8 @@ void VRManager::handleStateChange(const XrEventDataSessionStateChanged& e)
 // ----------------------------------------------------------------------------
 void VRManager::pollEvents()
 {
+    if (m_sim)
+        return;             // no OpenXR instance to poll
     XrEventDataBuffer ev = { XR_TYPE_EVENT_DATA_BUFFER };
     while (xrPollEvent(m_instance, &ev) == XR_SUCCESS)
     {
@@ -620,6 +633,30 @@ XrPosef VRManager::quadPoseInFront(const Pose& head, float dist, float dy)
 }   // quadPoseInFront
 
 // ----------------------------------------------------------------------------
+/** Pose (OpenXR local space) of a quad fixed relative to the seat, facing the
+ *  driver's eye: the inverse of toSeatSpace(). */
+XrPosef VRManager::seatQuadPose(const irr::core::vector3df& offset) const
+{
+    const float c = cosf(m_recenter_yaw), s = sinf(m_recenter_yaw);
+    auto unrotate = [&](const irr::core::vector3df& v)
+    {
+        return irr::core::vector3df(v.X * c + v.Z * s, v.Y,
+                                    -v.X * s + v.Z * c);
+    };
+    const irr::core::vector3df p = m_recenter_pos + unrotate(offset);
+    const irr::core::vector3df n = m_recenter_pos - p;    // towards the eye
+    XrPosef out;
+    out.position = { p.X, p.Y, -p.Z };
+    // yaw about Y, then pitch about the quad's own X to look up at the eye
+    const float yaw = atan2f(n.X, -n.Z);
+    const float pitch = -atan2f(n.Y, sqrtf(n.X * n.X + n.Z * n.Z));
+    const float cy = cosf(yaw * 0.5f), sy = sinf(yaw * 0.5f);
+    const float cp = cosf(pitch * 0.5f), sp = sinf(pitch * 0.5f);
+    out.orientation = { cy * sp, sy * cp, -sy * sp, cy * cp };
+    return out;
+}   // seatQuadPose
+
+// ----------------------------------------------------------------------------
 bool VRManager::presentFlatGUI(unsigned width, unsigned height)
 {
     if (!m_frame_begun || !m_head_valid)
@@ -644,10 +681,18 @@ bool VRManager::presentFlatGUI(unsigned width, unsigned height)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_draw);
     release(m_ui);
-    if (!m_ui_placed)
+    if (m_dock)
+    {
+        m_ui_pose = seatQuadPose(m_dock_offset);
+        m_ui_width_m = m_dock_width;
+        m_ui_placed = m_docked = true;
+    }
+    else if (!m_ui_placed || m_docked)
     {
         m_ui_pose = quadPoseInFront(m_head, 2.2f, 0.0f);
+        m_ui_width_m = FLOATING_UI_WIDTH;
         m_ui_placed = true;
+        m_docked = false;
     }
     m_ui_height_m = m_ui_width_m * (float)height / (float)width;
     m_ui_ready = true;

@@ -52,6 +52,7 @@ private:
     bool m_wheel_found = false;
     irr::core::vector3df m_wheel_center;
     float m_wheel_radius = 0.0f;
+    int m_steer_joint = -1;       // mesh wide joint index of the wheel bone
 
     // Per frame controller targets in mesh space
     struct Target
@@ -88,6 +89,10 @@ public:
     bool hasRiggedDriver() const { return m_driver; }
     /** Centre (kart-local) and radius of the model's own steering wheel. */
     bool getSteeringWheel(irr::core::vector3df& center, float& radius) const;
+    /** The kart's solid bodywork as a triangle list (kart-local), without
+     *  what may rightly sit in front of an instrument: the driver's arms and
+     *  head and the steering wheel. */
+    void getBodyTriangles(std::vector<irr::core::vector3df>& out) const;
     /** Releases the scene node; call before the world is destroyed. */
     void detach();
 };   // VRAvatar

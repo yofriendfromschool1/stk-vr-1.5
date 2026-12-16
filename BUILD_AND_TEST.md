@@ -96,7 +96,8 @@ menu). Stored in the user config, `<VR>` group:
 
 * world scale 0.50x to 2.00x (above 1 the world looks bigger)
 * steering mode, wheel sensitivity / deadzone / full-lock angle (default 125 degrees)
-* haptics, cockpit motion, look-back fire angle, seat height, recenter binding
+* haptics, extra cabin jolt (**Off** by default: the head is locked to the kart),
+  look-back fire angle, seat height, recenter binding
 * rear-view mirror (on by default), quality, update rate, height, tilt
 * race HUD: **3D dashboard** (default) / floating stereo / off, scale, height, distance,
   opacity
@@ -119,10 +120,17 @@ menu). Stored in the user config, `<VR>` group:
      both clients. The HUD shows a small *REAR FIRE* badge while armed. The rendered view
      follows your head and is NOT flipped. Releasing the head turn disarms it.
      The dedicated look-back button does flip the view.
-   * **3D cockpit HUD**: a compact panel above the steering column shows the minimap,
-     kart list, held item, timer and lap, speed/nitro/rank arc and the countdown,
-     wrong-way and race messages. Pause, results, lobby and chat appear full size on
-     the floating GUI quad.
+   * **3D dashboard**: a cowl and binnacle behind the steering wheel holds STK's
+     speedometer dial (no speed figures), place, lap and nitro; the centre console on
+     its right shows the held item with its count and the track map with the race
+     time. Countdown, wrong-way and race messages appear head up above it. The kart
+     list of the flat HUD is not part of the dashboard. For each kart the dashboard is
+     raised or pulled closer until the bodywork leaves the gauges visible. The driver's
+     own arms can still pass in front: most on Pidgin and Beastie, whose arms are very
+     large (HUD height raises the dashboard). Puffy's body blocks much of the view.
+   * **Menus in a race** (pause, options, VR settings, results) sit on a screen in the
+     dashboard. Outside a race they float in front of you. Opening VR Settings from the
+     pause menu must not start the main menu music.
    * **Rear-view mirror**: shows the road behind with correct left/right; with the mirror
      off there is no extra render pass; glancing at it never sets look-back.
    * **Driver**: on every stock kart the character's own arms (wings, fins) follow your
@@ -130,6 +138,10 @@ menu). Stored in the user config, `<VR>` group:
      add-on kart (e.g. *The Black Hole*) shows gloves and sleeves.
    * **Wheel and horn**: clockwise turns right, counter-clockwise left, on hills and in
      corners too; touching the hub honks once (with a haptic pulse) and only you hear it.
+     Turn far past the lock during a drift, bring your hands back: the wheel reads
+     centre again.
+   * **Camera**: up steep slopes at speed and through drift hops the view stays put in
+     the kart, with no clipping into the bodywork or the road.
    * **Audio**: wind rises gently with speed and stops in the pause menu; with a
      bubblegum shield all sounds are muffled until it pops.
    * **Comfort**: the vignette is off until you enable it.
@@ -145,8 +157,7 @@ unless noted. They are `Tuning::` constants (rebuild) except the config values.
 | Constant (file) | Default | Meaning |
 |---|---|---|
 | `EYE_HEIGHT_FRAC`, `EYE_Z_FRAC`, `EYE_MIN_HEIGHT` (`vr_camera.hpp`) | 0.80, -0.10, 0.62 | driver eye anchor from the kart bounding box (rigged karts use the real head bone instead); config `vr_seat_height` adds an offset |
-| `BUMP_OMEGA`, `BUMP_ZETA`, `BUMP_MAX_Y` | 16, 0.45, 0.045 | bump spring frequency, damping, max vertical travel |
-| `PITCH_PER_ACCEL`, `ROLL_PER_ACCEL`, `MAX_TILT_DEG` | 0.30, 0.22, 4.5 | cabin tilt per m/s^2 and cap (degrees) |
+| `BUMP_OMEGA`, `BUMP_ZETA`, `BUMP_MAX_Y` | 16, 0.45, 0.045 | optional jolt spring (config `vr_bumps`, off by default) |
 | `EYE_NEAR_PLANE` | 0.06 | eye camera near plane |
 | `LOOKBACK_HYST` | 8 | degrees of hysteresis; config `vr_lookback_yaw` (115) is the arm angle |
 | `WHEEL_RADIUS`, `WHEEL_GRAB_RADIUS` (`vr_wheel.hpp`) | 0.15, 0.11 | wheel size for karts without their own (else the model's wheel is measured) and grab distance |
@@ -155,7 +166,10 @@ unless noted. They are `Tuning::` constants (rebuild) except the config values.
 | `GRAB_ON`, `GRAB_OFF`, `WHEEL_RETURN_SPEED`, `WHEEL_TICK_DEG` | 0.65, 0.35, 360, 30 | grip thresholds, self-centring, detent spacing |
 | `HAPTIC_GAIN` | 1.0 | global haptic gain (config `vr_haptics` scales it) |
 | `MIRROR_UP`, `MIRROR_FWD`, `MIRROR_WIDTH`, `MIRROR_HFOV_DEG`, `MIRROR_PITCH_DEG` (`vr_mirror.hpp`) | 0.21, 0.55, 0.36, 130, 6 | mirror position/size and rear camera |
-| `HUD_DOWN`, `HUD_FWD`, `HUD_WIDTH`, `HUD_CURVE_RADIUS` (`vr_hud.hpp`) | 0.17, 0.48, 0.38, 1.0 | dashboard panel; crop rectangles are in `VRHud::compose` |
+| `DASH_DOWN`, `DASH_FWD`, `CLUSTER_HALF_W/H` (`vr_dash.hpp`) | 0.195, 0.52, 0.130/0.065 | instrument cluster; it moves further out if the kart's wheel is in the way |
+| `CONSOLE_RIGHT`, `CONSOLE_DOWN`, `SCREEN_HALF_W/H` | 0.255, 0.010, 0.051/0.0595 | item and map screens |
+| `DOCK_DOWN`, `DOCK_FWD`, `DOCK_WIDTH` | 0.09, 0.80, 0.80 | menu screen during a race |
+| `HUD_DOWN`, `HUD_FWD`, `HUD_WIDTH` (`vr_hud.hpp`) | 0.01, 0.90, 0.66 | head up messages; crop rectangles are in `VRHud::compose` |
 | `HUD_FLOAT_WIDTH`, `HUD_FLOAT_DIST` | 1.5, 1.4 | floating stereo HUD |
 | `MIN_REACH`, `MAX_WRIST`, `LEAN_MAX` (`vr_avatar.cpp`) | 0.70, 1.0 rad, 0.04 | least arm extension, wrist turn limit, shoulder lean |
 | `WIND_MAX_GAIN`, `SHIELD_GAIN`, `SHIELD_GAINHF` (`vr_audio.cpp`) | 0.16, 0.85, 0.25 | wind loudness and the in-bubble low-pass |
@@ -168,6 +182,8 @@ with a fake headset and shows both eyes side by side in the window.
 | Variable | Effect |
 |---|---|
 | `STK_VR_SIM_WHEEL=<deg>` | hands grab the wheel, then turn it that far clockwise |
+| `STK_VR_SIM_WHEEL_BACK=<s>`, `STK_VR_SIM_DRIFT=1` | bring the hands back to straight; hop/drift every 3 s |
+| `STK_VR_SIM_DOCK=1`, `STK_VR_DEBUG_CAMERA=1` | keep the eye views up with the docked menu; log eye anchor error and chassis pitch |
 | `STK_VR_SIM_HORN=1` | right hand taps the horn pad every 2 s |
 | `STK_VR_SIM_DRIVE=1`, `STK_VR_SIM_STICK=<x>`, `STK_VR_SIM_FIRE=1` | accelerate, thumbstick, fire (all through the virtual gamepad) |
 | `STK_VR_SIM_PAUSE=<s>` | press pause |
@@ -179,12 +195,19 @@ with a fake headset and shows both eyes side by side in the window.
 
 ## 6. What was and was not verified
 
-Verified on a Windows PC without a headset: desktop builds with `USE_OPENXR=ON` and `OFF`
-compile and link; flat mode; in `--vr-sim`: all 18 stock drivers (bone mapping, no
-crashes), wheel and thumbstick turn the kart the right way, horn, VR tab and VR Settings
-screen, full-size pause menu, leaving a race, dashboard, mirror, gloves on a
-characterless kart, vignette, wind gain and EFX shield filter (values logged, not heard).
-All VR sources compile with the Android NDK arm64 compiler.
+Verified on a Windows PC without a headset: desktop builds with `USE_OPENXR=ON` compile
+and link and the arm64 APK builds. In `--vr-sim`: the eye anchor stays within 0.1 mm of
+its place on the chassis on slopes up to 27 degrees and through drift hops; the wheel
+turned 300 degrees past a 125 degree lock reads exactly centre when the hands return;
+pause, Options, VR Settings and back request no menu music; dashboard, mirror and docked
+menu screenshots; all stock drivers run without crashes. The angle tracking also has a
+standalone unit test.
 
-Needs a headset: controller bindings, haptics, hand tracking, how the arms, horn reach,
-dashboard size and vignette feel, audio loudness, Quest/PICO performance, Linux runtime.
+GLES 3.0: every VR shader compiles and links on ANGLE and Mesa. ANGLE reproduces the
+Quest failure of the earlier build (a depth texture sampled with a linear filter reads
+as garbage, hiding everything depth tested) and passes with the nearest sampler now
+used. It has not been confirmed on an Adreno GPU.
+
+Needs a headset: that the dashboard and mirror now show on Quest, comfort of the locked
+camera, controller bindings, haptics, hand tracking, horn reach, dashboard size,
+vignette feel, audio loudness, Quest/PICO performance, Linux runtime.

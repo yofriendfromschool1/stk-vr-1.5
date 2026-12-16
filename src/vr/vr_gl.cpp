@@ -37,7 +37,34 @@ unsigned s_vao = 0;
 unsigned s_vbo = 0, s_ibo = 0;
 
 struct Prog { unsigned id = 0; };
-Prog s_quad, s_depth, s_mesh, s_vignette;
+Prog s_quad, s_depth, s_mesh, s_vignette, s_2d;
+
+/** Our own samplers: what STK last bound to a texture unit would otherwise
+ *  decide how our textures are read. In particular OpenGL ES can not sample a
+ *  depth texture with a linear filter at all (it silently reads as garbage),
+ *  which made every depth tested overlay disappear on Quest. */
+unsigned s_linear = 0, s_nearest = 0;
+GLint s_saved_sampler = 0;
+unsigned s_target_w = 1, s_target_h = 1;
+
+unsigned makeSampler(GLint filter)
+{
+    GLuint s = 0;
+    glGenSamplers(1, &s);
+    glSamplerParameteri(s, GL_TEXTURE_MIN_FILTER, filter);
+    glSamplerParameteri(s, GL_TEXTURE_MAG_FILTER, filter);
+    glSamplerParameteri(s, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(s, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glSamplerParameteri(s, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    return s;
+}
+
+void bindTexture(unsigned texture, unsigned sampler)
+{
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glBindSampler(0, sampler);
+}
 
 unsigned compile(const char* vs_src, const char* fs_src)
 {
@@ -67,7 +94,11 @@ unsigned compile(const char* vs_src, const char* fs_src)
     GLint ok = 0;
     glGetProgramiv(p, GL_LINK_STATUS, &ok);
     if (!ok)
-        Log::error("VR", "Shader link error");
+    {
+        char log[1024] = { 0 };
+        glGetProgramInfoLog(p, sizeof(log), NULL, log);
+        Log::error("VR", "Shader link error: %s", log);
+    }
     glDeleteShader(vs);
     glDeleteShader(fs);
     return p;
@@ -80,6 +111,35 @@ void ensureInit()
     glGenVertexArrays(1, &s_vao);
     glGenBuffers(1, &s_vbo);
     glGenBuffers(1, &s_ibo);
+    s_linear = makeSampler(GL_LINEAR);
+    s_nearest = makeSampler(GL_NEAREST);
+
+    s_2d.id = compile(R"(
+uniform vec2 u_size;
+layout(location = 0) in vec2 a_pos;
+layout(location = 1) in vec2 a_uv;
+out vec2 v_uv;
+void main()
+{
+    // target pixels with the origin at the top left
+    gl_Position = vec4(a_pos.x / u_size.x * 2.0 - 1.0,
+                       1.0 - a_pos.y / u_size.y * 2.0, 0.0, 1.0);
+    v_uv = a_uv;
+}
+)", R"(
+uniform sampler2D u_tex;
+uniform vec4 u_color;
+uniform int u_use_tex;
+in vec2 v_uv;
+out vec4 o_color;
+void main()
+{
+    vec4 t = (u_use_tex != 0) ? texture(u_tex, v_uv) : vec4(1.0);
+    if (u_use_tex == 2)
+        t.rgb = vec3(1.0);    // only the image's shape, in our colour
+    o_color = t * u_color;
+}
+)");
 
     s_quad.id = compile(R"(
 uniform mat4 u_view;
@@ -215,8 +275,7 @@ void copySceneDepth(unsigned scene_depth_tex, unsigned scene_w,
     ensureInit();
     glUseProgram(s_depth.id);
     glBindVertexArray(s_vao);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, scene_depth_tex);
+    bindTexture(scene_depth_tex, s_nearest);
     glUniform1i(glGetUniformLocation(s_depth.id, "u_depth"), 0);
     glUniform2f(glGetUniformLocation(s_depth.id, "u_scene_size"),
                 (float)scene_w, (float)scene_h);
@@ -257,11 +316,13 @@ void drawQuad(const EyeMatrices& m, const QuadDesc& q)
                 q.premultiplied ? 1 : 0);
     if (q.texture)
     {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, q.texture);
+        bindTexture(q.texture, s_linear);
         glUniform1i(glGetUniformLocation(s_quad.id, "u_tex"), 0);
     }
-    glEnable(GL_DEPTH_TEST);
+    if (q.depth_test)
+        glEnable(GL_DEPTH_TEST);
+    else
+        glDisable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDepthMask(q.depth_write ? GL_TRUE : GL_FALSE);
     glDisable(GL_CULL_FACE);
@@ -344,8 +405,117 @@ void drawVignette(float cx, float cy, float inner, float outer, float strength)
 }   // drawVignette
 
 // ----------------------------------------------------------------------------
+void beginOverlays()
+{
+    ensureInit();
+    glBindVertexArray(s_vao);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_SAMPLER_BINDING, &s_saved_sampler);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+}   // beginOverlays
+
+// ----------------------------------------------------------------------------
+bool createColorTarget(unsigned w, unsigned h, unsigned& fbo, unsigned& tex)
+{
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
+                 GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, tex, 0);
+    const bool ok = checkFramebuffer("overlay target", w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, irr_driver->getDefaultFramebuffer());
+    return ok;
+}   // createColorTarget
+
+// ----------------------------------------------------------------------------
+bool checkFramebuffer(const char* what, unsigned w, unsigned h)
+{
+    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status == GL_FRAMEBUFFER_COMPLETE)
+        return true;
+    Log::error("VR", "Incomplete %ux%u framebuffer (%s): status 0x%x", w, h,
+               what, (unsigned)status);
+    return false;
+}   // checkFramebuffer
+
+// ----------------------------------------------------------------------------
+void logErrors(const char* where)
+{
+    // a few reports are enough to diagnose; never flood the log
+    static int budget = 8;
+    for (GLenum e = glGetError(); e != GL_NO_ERROR && budget > 0;
+         e = glGetError(), budget--)
+        Log::error("VR", "GL error 0x%x in %s", (unsigned)e, where);
+}   // logErrors
+
+// ----------------------------------------------------------------------------
+void beginTarget(unsigned fbo, unsigned w, unsigned h, const float clear[4])
+{
+    s_target_w = w;
+    s_target_h = h;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glViewport(0, 0, w, h);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(clear[0], clear[1], clear[2], clear[3]);
+    glClear(GL_COLOR_BUFFER_BIT);
+}   // beginTarget
+
+// ----------------------------------------------------------------------------
+void draw2D(const Vertex2D* v, unsigned count, unsigned texture,
+            const float rgba[4], bool silhouette)
+{
+    if (!count)
+        return;
+    ensureInit();
+    glUseProgram(s_2d.id);
+    glBindVertexArray(s_vao);
+    glUniform2f(glGetUniformLocation(s_2d.id, "u_size"), (float)s_target_w,
+                (float)s_target_h);
+    glUniform4fv(glGetUniformLocation(s_2d.id, "u_color"), 1, rgba);
+    glUniform1i(glGetUniformLocation(s_2d.id, "u_use_tex"),
+                texture ? (silhouette ? 2 : 1) : 0);
+    if (texture)
+    {
+        bindTexture(texture, s_linear);
+        glUniform1i(glGetUniformLocation(s_2d.id, "u_tex"), 0);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
+    glBufferData(GL_ARRAY_BUFFER, count * sizeof(Vertex2D), v, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2D), (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex2D),
+                          (void*)(2 * sizeof(float)));
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    // keeps the target's alpha meaningful for the later composite
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
+                        GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}   // draw2D
+
+// ----------------------------------------------------------------------------
 void restoreState()
 {
+    glBindSampler(0, (GLuint)s_saved_sampler);
     glBindVertexArray(0);
     glUseProgram(0);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -370,6 +540,9 @@ void shutdown()
     glDeleteProgram(s_depth.id);
     glDeleteProgram(s_mesh.id);
     glDeleteProgram(s_vignette.id);
+    glDeleteProgram(s_2d.id);
+    glDeleteSamplers(1, &s_linear);
+    glDeleteSamplers(1, &s_nearest);
     s_vao = 0;
 }   // shutdown
 

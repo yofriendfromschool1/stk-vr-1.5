@@ -22,6 +22,7 @@
 #include "graphics/irr_driver.hpp"
 #include "guiengine/engine.hpp"
 #include "guiengine/scalable_font.hpp"
+#include "modes/world.hpp"
 #include "states_screens/race_gui_base.hpp"
 #include "vr/vr_camera.hpp"
 #include "vr/vr_manager.hpp"
@@ -59,40 +60,14 @@ int VRHud::mode()
 }   // mode
 
 // ----------------------------------------------------------------------------
-/** An RGBA8 colour target that is complete on GL 3.3 and GLES 3.0: linear
- *  filtering without mipmaps. */
-static bool createTarget(unsigned w, unsigned h, unsigned& fbo, unsigned& tex)
-{
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                           GL_TEXTURE_2D, tex, 0);
-    const bool ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) ==
-                    GL_FRAMEBUFFER_COMPLETE;
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    if (!ok)
-        Log::error("VRHud", "Incomplete %ux%u HUD framebuffer", w, h);
-    return ok;
-}   // createTarget
-
-// ----------------------------------------------------------------------------
 bool VRHud::ensure(unsigned w, unsigned h)
 {
     if (m_tex && w == m_w && h == m_h)
         return true;
     release();
-    if (!createTarget(w, h, m_fbo, m_tex) ||
-        !createTarget(Tuning::HUD_PANEL_W, Tuning::HUD_PANEL_H, m_panel_fbo,
-                      m_panel_tex))
+    if (!GL::createColorTarget(w, h, m_fbo, m_tex) ||
+        !GL::createColorTarget(Tuning::HUD_PANEL_W, Tuning::HUD_PANEL_H,
+                               m_panel_fbo, m_panel_tex))
     {
         release();
         return false;
@@ -106,7 +81,7 @@ bool VRHud::ensure(unsigned w, unsigned h)
 /** STK pins its HUD to the window edges, which would be mostly empty space on
  *  a small panel: copy just the used areas, enlarged, into the dashboard.
  *  Source units are window heights, measured from the bottom left. */
-void VRHud::compose()
+void VRHud::compose(bool head_up)
 {
     const float W = (float)m_w, H = (float)m_h, C = 0.5f * W;
     const int PW = (int)Tuning::HUD_PANEL_W, PH = (int)Tuning::HUD_PANEL_H;
@@ -123,6 +98,22 @@ void VRHud::compose()
         glBlitFramebuffer(cx(x0), (int)y0, cx(x1), (int)y1, dx0, dy0, dx1, dy1,
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
     };
+    if (head_up)
+    {
+        World* world = World::getWorld();
+        if (world && !world->raceHasLaps())
+        {
+            // soccer, flags, battle ...: STK shows their scores and counts
+            // in the top right corner
+            copy(W - 0.40f * H, 0.78f * H, W, H, 376, PH - 150, 648, PH);
+            copy(C - 0.45f * H, 0.36f * H, C + 0.45f * H, 0.68f * H,
+                 0, 0, PW, PH - 150);
+        }
+        else
+            copy(C - 0.45f * H, 0.31f * H, C + 0.45f * H, 0.76f * H,
+                 0, 0, PW, PH);
+        return;
+    }
     // minimap (bottom left), kart list (left edge)
     copy(0, 0, 0.41f * H, 0.41f * H,                     0, 0, 268, 268);
     copy(0, 0.56f * H, 0.17f * H, H,                     0, 272, 93, PH);
@@ -175,7 +166,7 @@ bool VRHud::capture(Camera* camera, RaceGUIBase* gui, float dt)
     }
 
     glDisable(GL_SCISSOR_TEST);
-    compose();
+    compose(mode() == 0);
     glBindFramebuffer(GL_FRAMEBUFFER, irr_driver->getDefaultFramebuffer());
     GL::resetViewport(win.Width, win.Height);
 
@@ -232,32 +223,16 @@ void VRHud::drawDashboard(const GL::EyeMatrices& m)
     const float half_w = Tuning::HUD_WIDTH * scale * 0.5f * k;
     const float half_h = half_w * (float)Tuning::HUD_PANEL_H /
                          (float)Tuning::HUD_PANEL_W;
-    const vector3df center = cam->cockpitToWorld(center_local);
-    const vector3df wx = cam->cockpitDirToWorld(right_l);
-    const vector3df wy = cam->cockpitDirToWorld(up_l);
-    const vector3df wn = cam->cockpitDirToWorld(n);
-    const float curve = 1.0f / Tuning::HUD_CURVE_RADIUS;
 
-    // dark backing so text stays readable over bright tracks
-    GL::QuadDesc back;
-    back.center = center - wn * 0.003f;
-    back.half_x = wx * half_w;
-    back.half_y = wy * half_h;
-    back.normal = wn;
-    back.curve = curve;
-    back.color[0] = 0.02f; back.color[1] = 0.03f; back.color[2] = 0.05f;
-    back.color[3] = std::max(0.0f, std::min(1.0f,
-                              (float)UserConfigParams::m_vr_hud_opacity));
-    GL::drawQuad(m, back);
-
+    // transparent, and never hidden by the scenery: only messages live here
     GL::QuadDesc hud;
-    hud.center = center;
-    hud.half_x = wx * half_w;
-    hud.half_y = wy * half_h;
-    hud.normal = wn;
-    hud.curve = curve;
+    hud.center = cam->cockpitToWorld(center_local);
+    hud.half_x = cam->cockpitDirToWorld(right_l) * half_w;
+    hud.half_y = cam->cockpitDirToWorld(up_l) * half_h;
+    hud.normal = cam->cockpitDirToWorld(n);
     hud.texture = m_panel_tex;
     hud.premultiplied = true;
+    hud.depth_test = false;
     GL::drawQuad(m, hud);
 }   // drawDashboard
 

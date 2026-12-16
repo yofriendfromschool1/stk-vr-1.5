@@ -23,6 +23,7 @@
 #include "karts/skidding.hpp"
 #include "vr/vr_avatar.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_dash.hpp"
 #include "vr/vr_gl.hpp"
 #include "vr/vr_hud.hpp"
 #include "vr/vr_input.hpp"
@@ -135,6 +136,7 @@ bool begin(Camera* camera, float)
     VRCamera::create();
     VRMirror::create();
     VRHud::create();
+    VRDash::create();
     VRAvatar::create();
     VRInput::create();
     VRWheel::create();
@@ -158,6 +160,23 @@ bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt)
 }   // captureHUD
 
 // ----------------------------------------------------------------------------
+void hideHUD()
+{
+    if (VRHud::get())
+        VRHud::get()->invalidate();
+}   // hideHUD
+
+// ----------------------------------------------------------------------------
+void updateDashboard(Camera* camera)
+{
+    // only the 3D Dashboard HUD mode has a dashboard
+    if (VRHud::mode() == 0)
+        VRDash::get()->update(camera->getKart());
+    else
+        VRDash::get()->invalidate();
+}   // updateDashboard
+
+// ----------------------------------------------------------------------------
 void updateMirror(float dt)
 {
     if (VRMirror::get())
@@ -169,6 +188,8 @@ void releaseWorldResources()
 {
     if (VRMirror::get())
         VRMirror::get()->release();
+    if (VRDash::get())
+        VRDash::get()->forgetKart();
     // the kart nodes are about to be deleted
     if (VRAvatar::get())
         VRAvatar::get()->detach();
@@ -217,6 +238,8 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
     GL::EyeMatrices m;
     m.view = irr_driver->getViewMatrix();
     m.proj = irr_driver->getProjMatrix();
+    GL::beginOverlays();
+    GL::checkFramebuffer("eye", eye_w, eye_h);
     GL::copySceneDepth(scene_depth, scene_w, scene_h, eye_w, eye_h);
     // Under the cockpit props, so the dashboard and mirror stay readable.
     drawComfortVignette(m.proj);
@@ -226,8 +249,13 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
         VRAvatar::get()->drawFallback(m);
     if (VRMirror::get())
         VRMirror::get()->draw(m);
+    if (VRDash::get())
+        VRDash::get()->draw(m);
     if (VRHud::get())
         VRHud::get()->drawDashboard(m);
+    if (VRDash::get())
+        VRDash::get()->drawDock(m);      // frame of the docked menu screen
+    GL::logErrors("eye overlays");
     GL::restoreState();
     VRManager::get()->releaseEye(eye);
 }   // finishEye

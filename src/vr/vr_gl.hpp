@@ -52,6 +52,7 @@ namespace GL
         bool flip_u = false;               // mirror horizontally
         bool blend = true;
         bool depth_write = false;
+        bool depth_test = true;
         /** Texture holds 2D UI blended over transparent black: colour is
          *  already premultiplied and alpha is squared. */
         bool premultiplied = false;
@@ -76,6 +77,28 @@ namespace GL
      *  `inner`, `strength` opaque from `outer` on (in NDC units). */
     void drawVignette(float cx, float cy, float inner, float outer,
                       float strength);
+
+    /** Puts the state our overlays rely on in place (own vertex array, no
+     *  scissor or culling, full colour mask) and remembers STK's sampler. */
+    void beginOverlays();
+
+    /** RGBA8 texture + framebuffer with linear filtering and no mipmaps,
+     *  complete on GL 3.3 and GLES 3.0. */
+    bool createColorTarget(unsigned w, unsigned h, unsigned& fbo,
+                           unsigned& tex);
+    /** Logs (also to logcat) when the bound framebuffer is incomplete. */
+    bool checkFramebuffer(const char* what, unsigned w, unsigned h);
+    void logErrors(const char* where);
+
+    struct Vertex2D { float x, y, u, v; };
+    /** Starts 2D drawing into an offscreen target; pixels, origin top left. */
+    void beginTarget(unsigned fbo, unsigned w, unsigned h,
+                     const float clear[4]);
+    /** Triangle list into the current target. `texture` 0 = solid colour;
+     *  `silhouette` keeps only the texture's alpha and takes the colour from
+     *  `rgba` (whose alpha may exceed 1 to strengthen a faint image). */
+    void draw2D(const Vertex2D* vertices, unsigned count, unsigned texture,
+                const float rgba[4], bool silhouette = false);
 
     /** Restores the GL state STK's renderer expects after our overlays. */
     void restoreState();
