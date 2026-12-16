@@ -13,6 +13,13 @@
                  android:hardwareAccelerated="true"
                  android:resizeableActivity="true">
 
+        <!-- VR headsets. All harmless on a phone, so one APK serves both. -->
+        <!-- Meta Quest 2 / 3 / 3S (Horizon OS): run on every headset -->
+        <meta-data android:name="com.oculus.supportedDevices" android:value="all" />
+        <meta-data android:name="com.oculus.vr.focusaware" android:value="true" />
+        <!-- PICO 4 / PICO 4 Ultra (PICO OS): immersive VR app -->
+        <meta-data android:name="pvr.app.type" android:value="vr" />
+
         <activity android:name=".SuperTuxKartActivity"
                   android:label="@string/app_name"
                   android:launchMode="singleTask"
@@ -25,6 +32,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <!-- Launch as a native OpenXR app on Quest and PICO -->
+                <category android:name="com.oculus.intent.category.VR" />
+                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />
             </intent-filter>
             <!-- Let Android know that we can handle some USB devices and should receive this event -->
             <intent-filter>
@@ -33,7 +43,13 @@
         </activity>
     </application>
 
-    <uses-feature android:glEsVersion="0x00020000" />
+    <uses-feature android:glEsVersion="0x00030000" />
+
+    <!-- VR: optional, so the APK still installs and runs flat elsewhere -->
+    <uses-feature android:name="android.hardware.vr.headtracking"
+                  android:version="1" android:required="false" />
+    <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+    <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.software.input_methods" android:required="false" />
 
@@ -60,6 +76,7 @@
 
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Allow writing to external storage -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />

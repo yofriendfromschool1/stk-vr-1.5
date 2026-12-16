@@ -215,14 +215,10 @@ if [ -f "$DIRNAME/obj/project_version" ]; then
     fi
 fi
 
+# This port is pinned to the 1.5 release (assets: supertuxkart.1.5) so it
+# stays compatible with 1.5 servers; "git" is never used.
 if [ -z "$PROJECT_VERSION" ]; then
-    if [ $IS_DEBUG_BUILD -ne 0 ]; then
-        export PROJECT_VERSION="git"
-    else
-        echo "Error: Variable PROJECT_VERSION is not set. It must have unique" \
-             "value for release build."
-        exit
-    fi
+    export PROJECT_VERSION="1.5"
 fi
 
 if [ -z "$PROJECT_CODE" ]; then

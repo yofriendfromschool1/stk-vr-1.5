@@ -289,6 +289,20 @@ public class SuperTuxKartActivity extends SDLActivity
             pauseRenderingJNI();
     }
     // ------------------------------------------------------------------------
+    // The OpenXR loader must be loaded before libmain.so (which links to it).
+    // It only exists in the arm64-v8a build; other ABIs run flat.
+    static
+    {
+        try
+        {
+            System.loadLibrary("openxr_loader");
+        }
+        catch (UnsatisfiedLinkError e)
+        {
+            // no OpenXR in this ABI: STK keeps running as a normal app
+        }
+    }
+    // ------------------------------------------------------------------------
     /* SDL manually dlopen main to allow unload after main thread exit. */
     protected String[] getLibraries()
     {

@@ -387,6 +387,15 @@ LOCAL_CFLAGS       := -I../lib/angelscript/include      \
                       -DANDROID_PACKAGE_CLASS_NAME=\"$(PACKAGE_CLASS_NAME)\"
 LOCAL_CPPFLAGS     := -std=gnu++0x
 
+# VR (OpenXR, GLES 3, EGL): src/vr is compiled for every ABI but only turned on
+# for 64-bit ARM, which is what Meta Quest and PICO headsets run. The loader
+# comes from the Khronos AAR through prefab (see build.gradle).
+ifeq ($(TARGET_ARCH_ABI), arm64-v8a)
+LOCAL_CFLAGS       += -DENABLE_OPENXR
+LOCAL_LDLIBS       += -lEGL -lGLESv3
+LOCAL_SHARED_LIBRARIES += openxr_loader
+endif
+
 LOCAL_STATIC_LIBRARIES := irrlicht bullet enet ifaddrs angelscript mcpp SDL2 \
                           vorbisfile vorbis ogg openal curl libmbedtls       \
                           libmbedcrypto libmbedx509 sheenbidi                \
@@ -399,3 +408,6 @@ LOCAL_STATIC_LIBRARIES := irrlicht bullet enet ifaddrs angelscript mcpp SDL2 \
 include $(BUILD_SHARED_LIBRARY)
 include $(CLEAR_VARS)
 $(call import-module, android/cpufeatures)
+ifeq ($(TARGET_ARCH_ABI), arm64-v8a)
+$(call import-module, prefab/openxr_loader)
+endif

@@ -93,3 +93,17 @@ lib/astc-encoder
 lib/shaderc
 
 .DS_Store
+
+# VR port: never commit build output, signing keys or local scratch
+android/.gradle/
+android/build/
+android/obj/
+android/libs/
+android/deps-*/
+android/assets/
+android/res/
+android/local.properties
+*.jks
+*.keystore
+vr_reference/
+PROGRESS.md
