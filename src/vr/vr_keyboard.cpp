@@ -44,7 +44,7 @@ namespace VR
 {
 namespace
 {
-const int KB_W = 1280, KB_H = 640;
+const int KB_W = VRKeyboard::WIDTH, KB_H = VRKeyboard::HEIGHT;
 const int PREVIEW_H = 104, GAP = 8;
 }
 

@@ -77,6 +77,9 @@ private:
         uint32_t acquired = 0;
         bool is_acquired = false;
         bool has_alpha_content = false;
+        /** A plain GL texture and framebuffer of ours instead of an OpenXR
+         *  swapchain: composeGLLayers() draws it into the eye images. */
+        bool use_gl_fallback = false;
     };
 
     std::unique_ptr<Platform> m_platform;
@@ -103,6 +106,22 @@ private:
     XrPosef m_overlay_pose[NUM_EYES];
     XrFovf m_overlay_fov[NUM_EYES];
     void composeSim(unsigned win_w, unsigned win_h);
+
+    // Single layer mode (--vr-gl-layers, or a runtime that refuses one of
+    // the panel swapchains): the eye swapchains are the only ones used and we
+    // composite every panel into them. All panels switch together, because a
+    // native quad layer would always cover whatever is drawn into the eyes.
+    static bool s_force_gl_layers;
+    bool m_gl_layers = false;
+    bool m_layers_composed = false;     // composeGLLayers() ran this frame
+    bool m_eyes_composed = false;       // ... and filled eyes without a race
+    bool m_eye_used[NUM_EYES] = { false, false };   // acquired this frame
+    bool createLocalSurface(Swapchain& sc, uint32_t w, uint32_t h,
+                            bool with_depth, const char* name);
+    void createPanelSwapchains();
+    void dropNativePanels();
+    void getOverlaySize(int eye, unsigned& w, unsigned& h) const;
+    XrPosef locateViewSpace() const;
 
     // Per-frame state
     XrFrameState m_frame_state = { XR_TYPE_FRAME_STATE };
@@ -171,6 +190,12 @@ public:
     static bool create();
     /** Headset-less simulation (see m_sim). */
     static bool createSim();
+    /** --vr-gl-layers: single layer mode from the start (before create()). */
+    static void forceGLLayers() { s_force_gl_layers = true; }
+    bool usesGLLayers() const { return m_gl_layers; }
+    /** Single layer mode: draws this frame's panels into both eye images.
+     *  Called once they are all drawn; does nothing with native layers. */
+    void composeGLLayers();
     bool isSim() const { return m_sim; }
     /** Sim only: composes the eyes into the window just before the swap. */
     void presentSim(unsigned win_w, unsigned win_h, bool compose_eyes);

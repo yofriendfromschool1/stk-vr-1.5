@@ -23,6 +23,8 @@
 #include "utils/log.hpp"
 #include "vr/vr_gl.hpp"
 #include "vr/vr_gl_state.hpp"
+#include "vr/vr_hud.hpp"
+#include "vr/vr_keyboard.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -33,8 +35,20 @@
 namespace VR
 {
 VRManager* VRManager::s_instance = NULL;
+bool VRManager::s_force_gl_layers = false;
 
 static const float PI_F = 3.14159265358979f;
+static const int64_t SRGB8_ALPHA8 = 0x8C43, RGBA8 = 0x8058;
+
+/** The menu picture's size: the window's, shrunk to fit 1920x1080 and rounded
+ *  down to even numbers. */
+static void getMenuSize(unsigned w, unsigned h, unsigned& out_w,
+                        unsigned& out_h)
+{
+    const float s = std::min(1.0f, std::min(1920.0f / w, 1080.0f / h));
+    out_w = std::max(2u, (unsigned)(w * s + 0.5f) & ~1u);
+    out_h = std::max(2u, (unsigned)(h * s + 0.5f) & ~1u);
+}   // getMenuSize
 
 #define XR_CHECK(call) check_xr((call), #call)
 static bool check_xr(XrResult r, const char* what)
@@ -77,6 +91,10 @@ VRManager::VRManager()
     memset(&m_ui_pose, 0, sizeof(m_ui_pose));
     m_ui_pose.orientation.w = 1.0f;
     m_hud_pose = m_ui_pose;
+    m_gl_layers = s_force_gl_layers;
+    if (m_gl_layers)
+        Log::info("VR", "--vr-gl-layers: menus, HUD, keyboard and pointers "
+                        "are drawn into the eye images");
 }   // VRManager
 
 // ----------------------------------------------------------------------------
@@ -267,8 +285,55 @@ bool VRManager::initSession()
         if (!createSwapchain(m_eye[i], w, h, true, "eye"))
             return false;
     }
+    createPanelSwapchains();
     return true;
 }   // initSession
+
+// ----------------------------------------------------------------------------
+/** Menus, HUD, keyboard and pointers, made before the first frame so that a
+ *  runtime which can't have them is found out before anything is shown. The
+ *  first failure switches to single layer mode; a changed window size makes
+ *  the menu's anew later. */
+void VRManager::createPanelSwapchains()
+{
+    auto make = [this](Swapchain& sc, unsigned w, unsigned h, const char* name)
+    {
+        if (!m_gl_layers && w && h)
+            createSwapchain(sc, w, h, false, name);
+    };
+    const irr::core::dimension2du win = irr_driver->getActualScreenSize();
+    unsigned w = 0, h = 0;
+    if (win.Width && win.Height)
+        getMenuSize(win.Width, win.Height, w, h);
+    make(m_ui, w, h, "gui");
+    make(m_hud, Tuning::HUD_PANEL_W, Tuning::HUD_PANEL_H, "hud");
+    make(m_kb, VRKeyboard::WIDTH, VRKeyboard::HEIGHT, "keyboard");
+    for (int i = 0; i < NUM_EYES; i++)
+    {
+        getOverlaySize(i, w, h);
+        make(m_overlay[i], w, h, "pointer");
+    }
+    if (m_gl_layers)
+        dropNativePanels();
+}   // createPanelSwapchains
+
+// ----------------------------------------------------------------------------
+/** Single layer mode: discards panel swapchains made before the switch. They
+ *  come back as local textures when next drawn. */
+void VRManager::dropNativePanels()
+{
+    for (Swapchain* sc : { &m_ui, &m_hud, &m_kb, &m_overlay[0], &m_overlay[1] })
+        if (sc->handle)
+            destroySwapchain(*sc);
+}   // dropNativePanels
+
+// ----------------------------------------------------------------------------
+/** Thin lines and a dot: three quarters of the eye resolution is enough. */
+void VRManager::getOverlaySize(int eye, unsigned& w, unsigned& h) const
+{
+    w = (m_eye[eye].width * 3 / 4) & ~1u;
+    h = (m_eye[eye].height * 3 / 4) & ~1u;
+}   // getOverlaySize
 
 // ----------------------------------------------------------------------------
 /** Attaches the depth buffer shared by a swapchain's framebuffers (creating it
@@ -298,33 +363,55 @@ static void attachDepth(unsigned& rb, unsigned w, unsigned h)
 }   // attachDepth
 
 // ----------------------------------------------------------------------------
+/** A GL texture and framebuffer standing in for a swapchain: the simulated
+ *  headset's, and the panels of single layer mode. The size is remembered even
+ *  if the framebuffer is incomplete, so that nothing retries every frame. */
+bool VRManager::createLocalSurface(Swapchain& sc, uint32_t w, uint32_t h,
+                                   bool with_depth, const char* name)
+{
+    GLint prev_fbo = 0, prev_tex = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex);
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    // the swapchains' own format, so that colours go through the same
+    glTexImage2D(GL_TEXTURE_2D, 0, (GLint)m_swapchain_format, w, h, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prev_tex);
+    sc.width = w;
+    sc.height = h;
+    sc.images.push_back(tex);
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, tex, 0);
+    if (with_depth)
+        attachDepth(sc.depth_rb, w, h);
+    const bool complete = GL::checkFramebuffer(name, w, h);
+    if (complete)
+        sc.fbos.push_back(fbo);
+    else
+        glDeleteFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev_fbo);
+    return complete;
+}   // createLocalSurface
+
+// ----------------------------------------------------------------------------
 bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
                                 bool with_depth, const char* name)
 {
-    if (m_sim)
-    {
-        GLuint tex = 0;
-        glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
-                     GL_UNSIGNED_BYTE, NULL);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        sc.images.push_back(tex);
-        sc.width = w;
-        sc.height = h;
-        GLuint fbo = 0;
-        glGenFramebuffers(1, &fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                               GL_TEXTURE_2D, tex, 0);
-        if (with_depth)
-            attachDepth(sc.depth_rb, w, h);
-        sc.fbos.push_back(fbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return true;
-    }
+    const bool is_eye = &sc == &m_eye[0] || &sc == &m_eye[1];
+    if (!is_eye && m_gl_layers)
+        sc.use_gl_fallback = true;
+    if (m_sim || sc.use_gl_fallback)
+        return createLocalSurface(sc, w, h, with_depth, name);
+
     XrSwapchainCreateInfo ci = { XR_TYPE_SWAPCHAIN_CREATE_INFO };
     ci.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT |
                     XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
@@ -335,8 +422,21 @@ bool VRManager::createSwapchain(Swapchain& sc, uint32_t w, uint32_t h,
     ci.faceCount = 1;
     ci.arraySize = 1;
     ci.mipCount = 1;
-    if (!XR_CHECK(xrCreateSwapchain(m_session, &ci, &sc.handle)))
-        return false;
+    const XrResult result = xrCreateSwapchain(m_session, &ci, &sc.handle);
+    if (XR_FAILED(result))
+    {
+        Log::warn("VR", "xrCreateSwapchain failed for '%s': %ux%u, format "
+                  "%d, usageFlags 0x%x, XrResult %d", name, w, h,
+                  (int)ci.format, (unsigned)ci.usageFlags, (int)result);
+        sc.handle = XR_NULL_HANDLE;
+        if (is_eye)
+            return false;
+        Log::warn("VR", "Drawing menus, HUD, keyboard and pointers into the "
+                        "eye images from now on");
+        m_gl_layers = true;
+        sc.use_gl_fallback = true;
+        return createLocalSurface(sc, w, h, with_depth, name);
+    }
     sc.width = w;
     sc.height = h;
     sc.images = m_platform->enumerateImages(sc.handle);
@@ -366,7 +466,7 @@ void VRManager::destroySwapchain(Swapchain& sc)
         glDeleteFramebuffers((GLsizei)sc.fbos.size(), sc.fbos.data());
     if (sc.depth_rb)
         glDeleteRenderbuffers(1, &sc.depth_rb);
-    if (m_sim)
+    if (m_sim || sc.use_gl_fallback)
     {
         if (!sc.images.empty())
             glDeleteTextures((GLsizei)sc.images.size(),
@@ -382,7 +482,7 @@ void VRManager::destroySwapchain(Swapchain& sc)
 // ----------------------------------------------------------------------------
 bool VRManager::acquire(Swapchain& sc, unsigned& fbo_out)
 {
-    if (m_sim)
+    if (m_sim || sc.use_gl_fallback)
     {
         if (sc.fbos.empty() || sc.is_acquired)
             return false;
@@ -410,7 +510,7 @@ void VRManager::release(Swapchain& sc)
 {
     if (!sc.is_acquired)
         return;
-    if (m_sim)
+    if (m_sim || sc.use_gl_fallback)
     {
         sc.is_acquired = false;
         return;
@@ -424,10 +524,19 @@ void VRManager::release(Swapchain& sc)
 // ----------------------------------------------------------------------------
 bool VRManager::acquireEye(int eye, unsigned& fbo)
 {
-    return acquire(m_eye[eye], fbo);
+    if (!acquire(m_eye[eye], fbo))
+        return false;
+    m_eye_used[eye] = true;
+    return true;
 }   // acquireEye
 
-void VRManager::releaseEye(int eye) { release(m_eye[eye]); }
+// ----------------------------------------------------------------------------
+void VRManager::releaseEye(int eye)
+{
+    // single layer mode: the panels are still to come, endFrame() releases
+    if (!m_gl_layers)
+        release(m_eye[eye]);
+}   // releaseEye
 
 // ----------------------------------------------------------------------------
 void VRManager::handleStateChange(const XrEventDataSessionStateChanged& e)
@@ -491,6 +600,14 @@ bool VRManager::beginFrame()
     m_ui_ready = false;
     m_hud_ready = false;
     m_kb_ready = m_overlay_ready[0] = m_overlay_ready[1] = false;
+    m_layers_composed = m_eyes_composed = false;
+    for (int i = 0; i < NUM_EYES; i++)
+    {
+        release(m_eye[i]);
+        m_eye_used[i] = false;
+    }
+    if (m_gl_layers)
+        dropNativePanels();
     if (!m_session_running)
         return false;
 
@@ -686,13 +803,15 @@ XrPosef VRManager::seatQuadPose(const irr::core::vector3df& offset) const
 // ----------------------------------------------------------------------------
 bool VRManager::presentFlatGUI(unsigned width, unsigned height)
 {
-    if (!m_frame_begun || !m_head_valid)
+    if (!m_frame_begun || !m_head_valid || !width || !height)
         return false;
     GL::StateGuard guard;
-    if (m_ui.width != width || m_ui.height != height)
+    unsigned tex_w = 0, tex_h = 0;
+    getMenuSize(width, height, tex_w, tex_h);
+    if (m_ui.width != tex_w || m_ui.height != tex_h)
     {
         destroySwapchain(m_ui);
-        if (!createSwapchain(m_ui, width, height, false, "gui"))
+        if (!createSwapchain(m_ui, tex_w, tex_h, false, "gui"))
             return false;
     }
     unsigned fbo = 0;
@@ -704,7 +823,7 @@ bool VRManager::presentFlatGUI(unsigned width, unsigned height)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_draw);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
     glDisable(GL_SCISSOR_TEST);       // it would clip the blit
-    glBlitFramebuffer(0, 0, width, height, 0, 0, width, height,
+    glBlitFramebuffer(0, 0, width, height, 0, 0, tex_w, tex_h,
                       GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, prev_read);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prev_draw);
@@ -794,9 +913,8 @@ bool VRManager::beginOverlay(int eye, unsigned& fbo, unsigned& width,
 {
     if (!m_frame_begun || !m_views_valid)
         return false;
-    // thin lines and a dot: three quarters of the eye resolution is enough
-    const unsigned w = m_eye[eye].width * 3 / 4;
-    const unsigned h = m_eye[eye].height * 3 / 4;
+    unsigned w = 0, h = 0;
+    getOverlaySize(eye, w, h);
     Swapchain& sc = m_overlay[eye];
     if (sc.width != w || sc.height != h)
     {
@@ -827,10 +945,152 @@ irr::core::vector3df VRManager::getViewerPosition() const
 }   // getViewerPosition
 
 // ----------------------------------------------------------------------------
+/** Where the head locked VIEW space is, in LOCAL space. */
+XrPosef VRManager::locateViewSpace() const
+{
+    if (!m_sim)
+    {
+        XrSpaceLocation loc = { XR_TYPE_SPACE_LOCATION };
+        const XrSpaceLocationFlags valid =
+            XR_SPACE_LOCATION_POSITION_VALID_BIT |
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (XR_SUCCEEDED(xrLocateSpace(m_view_space, m_local_space,
+                m_frame_state.predictedDisplayTime, &loc)) &&
+            (loc.locationFlags & valid) == valid)
+            return loc.pose;
+    }
+    // between the eyes
+    XrPosef pose = m_views[0].xr_pose;
+    const irr::core::vector3df p = getViewerPosition();
+    pose.position = { p.X, p.Y, p.Z };
+    return pose;
+}   // locateViewSpace
+
+// ----------------------------------------------------------------------------
+/** Does the compositor's job for the panels, in the order of the layers in
+ *  endFrame(): menu, floating HUD, keyboard, pointers. An sRGB picture is
+ *  decoded on sampling and encoded on writing, so blending happens in linear
+ *  light and opaque pixels arrive unchanged, as with a native layer. */
+void VRManager::composeGLLayers()
+{
+    if (!m_gl_layers || !m_frame_begun || m_layers_composed)
+        return;
+    m_layers_composed = true;
+    if (!m_frame_state.shouldRender || !m_views_valid)
+        return;
+
+    // what still has a swapchain of its own goes out as a layer instead
+    auto ours = [](const Swapchain& sc, bool ready)
+    { return ready && !sc.handle && !sc.images.empty(); };
+    const bool ui = ours(m_ui, m_ui_ready);
+    const bool hud = ours(m_hud, m_hud_ready);
+    const bool kb = ours(m_kb, m_kb_ready);
+    const bool pointer[NUM_EYES] = { ours(m_overlay[0], m_overlay_ready[0]),
+                                     ours(m_overlay[1], m_overlay_ready[1]) };
+    if (!ui && !hud && !kb && !pointer[0] && !pointer[1])
+        return;
+
+    Xr::Panel menu_panel, hud_panel;
+    menu_panel.pose = m_ui_pose;
+    menu_panel.width = m_ui_width_m;
+    menu_panel.height = m_ui_height_m;
+    if (hud)
+    {
+        hud_panel.pose = Xr::compose(locateViewSpace(), m_hud_pose);
+        hud_panel.width = m_hud_width_m;
+        hud_panel.height = m_hud_height_m;
+    }
+
+    GL::StateGuard guard;
+    GL::beginOverlays();
+    const bool srgb = m_swapchain_format == SRGB8_ALPHA8;
+#ifndef USE_GLES2
+    // OpenGL ES always converts for an sRGB target
+    if (srgb)
+        glEnable(GL_FRAMEBUFFER_SRGB);
+#endif
+    int filled = 0;
+    for (int i = 0; i < NUM_EYES; i++)
+    {
+        // an eye already handed back to the runtime this frame stays as it is
+        Swapchain& eye = m_eye[i];
+        unsigned fbo = 0;
+        if (!m_eye_used[i])
+        {
+            if (!acquireEye(i, fbo))
+                continue;
+        }
+        else if (!eye.is_acquired)
+            continue;
+        else
+            fbo = eye.fbos[eye.acquired];
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glViewport(0, 0, eye.width, eye.height);
+        if (!m_eyes_rendered)
+        {
+            // no race view: an empty dark room behind the panels
+            const float room[3] = { 0.10f, 0.11f, 0.13f };
+            float c[3];
+            for (int k = 0; k < 3; k++)     // to linear light for sRGB
+                c[k] = srgb ? powf((room[k] + 0.055f) / 1.055f, 2.4f)
+                            : room[k];
+            glClearColor(c[0], c[1], c[2], 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+            filled++;
+        }
+
+        float vp[16];
+        Xr::viewProjection(m_views[i].xr_pose, m_views[i].xr_fov, vp);
+        const irr::core::vector3df from =
+            Xr::vec(m_views[i].xr_pose.position);
+        auto panel = [&](const Xr::Panel& p, const Swapchain& sc,
+                         GL::XrShape shape)
+        {
+            // like a quad layer, a panel is only seen from the front
+            if (p.normal().dotProduct(from - p.centre()) <= 0.0f)
+                return;
+            auto v = [&](float u, float t) -> GL::XrVertex
+            {
+                const irr::core::vector3df c = p.at(u, t);
+                return { c.X, c.Y, c.Z, 1, 1, 1, 1, u, t };
+            };
+            const GL::XrVertex q[6] = { v(0, 0), v(1, 0), v(1, 1),
+                                        v(0, 0), v(1, 1), v(0, 1) };
+            GL::drawXr(vp, q, 6, sc.images[sc.acquired], shape);
+        };
+        if (ui)
+            panel(menu_panel, m_ui, GL::XR_IMAGE);
+        if (hud)
+            panel(hud_panel, m_hud, GL::XR_LAYER);
+        if (kb)
+            panel(m_kb_panel, m_kb, GL::XR_IMAGE);
+        if (pointer[i])
+        {
+            // drawn for exactly this eye's pose and view: covers it 1:1
+            static const float identity[16] = { 1, 0, 0, 0,  0, 1, 0, 0,
+                                                0, 0, 1, 0,  0, 0, 0, 1 };
+            auto v = [](float u, float t) -> GL::XrVertex
+            { return { u * 2 - 1, t * 2 - 1, 0, 1, 1, 1, 1, u, t }; };
+            const GL::XrVertex q[6] = { v(0, 0), v(1, 0), v(1, 1),
+                                        v(0, 0), v(1, 1), v(0, 1) };
+            GL::drawXr(identity, q, 6,
+                       m_overlay[i].images[m_overlay[i].acquired],
+                       GL::XR_LAYER);
+        }
+    }
+    GL::logErrors("panels in the eyes");
+    GL::restoreState();
+    m_eyes_composed = filled == NUM_EYES;
+}   // composeGLLayers
+
+// ----------------------------------------------------------------------------
 void VRManager::endFrame()
 {
     if (!m_frame_begun)
         return;
+    composeGLLayers();      // if nothing has asked for it yet
+    for (int i = 0; i < NUM_EYES; i++)
+        release(m_eye[i]);  // held back for the panels in single layer mode
     m_frame_begun = false;
     if (m_sim)
         return;
@@ -841,7 +1101,8 @@ void VRManager::endFrame()
     XrCompositionLayerQuad hud = { XR_TYPE_COMPOSITION_LAYER_QUAD };
     std::vector<const XrCompositionLayerBaseHeader*> layers;
 
-    if (m_frame_state.shouldRender && m_eyes_rendered && m_views_valid)
+    if (m_frame_state.shouldRender && (m_eyes_rendered || m_eyes_composed) &&
+        m_views_valid)
     {
         for (int i = 0; i < NUM_EYES; i++)
         {
@@ -858,7 +1119,8 @@ void VRManager::endFrame()
         proj.views = pviews;
         layers.push_back((XrCompositionLayerBaseHeader*)&proj);
     }
-    if (m_frame_state.shouldRender && m_ui_ready)
+    // panels without a swapchain are already part of the eye images
+    if (m_frame_state.shouldRender && m_ui_ready && m_ui.handle)
     {
         ui.space = m_local_space;
         ui.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -869,7 +1131,7 @@ void VRManager::endFrame()
         ui.size = { m_ui_width_m, m_ui_height_m };
         layers.push_back((XrCompositionLayerBaseHeader*)&ui);
     }
-    if (m_frame_state.shouldRender && m_hud_ready)
+    if (m_frame_state.shouldRender && m_hud_ready && m_hud.handle)
     {
         hud.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         hud.space = m_view_space;   // floating HUD stays in front of the head
@@ -884,7 +1146,7 @@ void VRManager::endFrame()
 
     // the keyboard hangs in front of the menu, the pointers over everything
     XrCompositionLayerQuad kb = { XR_TYPE_COMPOSITION_LAYER_QUAD };
-    if (m_frame_state.shouldRender && m_kb_ready)
+    if (m_frame_state.shouldRender && m_kb_ready && m_kb.handle)
     {
         kb.space = m_local_space;
         kb.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
@@ -898,7 +1160,8 @@ void VRManager::endFrame()
     XrCompositionLayerProjectionView oviews[NUM_EYES];
     XrCompositionLayerProjection over =
         { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
-    if (m_frame_state.shouldRender && m_overlay_ready[0] && m_overlay_ready[1])
+    if (m_frame_state.shouldRender && m_overlay_ready[0] &&
+        m_overlay_ready[1] && m_overlay[0].handle && m_overlay[1].handle)
     {
         for (int i = 0; i < NUM_EYES; i++)
         {
@@ -932,7 +1195,8 @@ bool VRManager::initSim()
     m_session_running = true;
     m_state = XR_SESSION_STATE_FOCUSED;
     m_runtime_name = "simulation";
-    m_swapchain_format = 0x8058;
+    // STK_VR_SIM_SRGB: eye and panel images as a headset has them
+    m_swapchain_format = getenv("STK_VR_SIM_SRGB") ? SRGB8_ALPHA8 : RGBA8;
     const char* yaw = getenv("STK_VR_SIM_YAW");
     if (yaw) m_sim_yaw_deg = (float)atof(yaw);
     const char* shot = getenv("STK_VR_SIM_SHOT");
@@ -950,8 +1214,12 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
 {
     if (!m_sim || !m_frame_begun)
         return;
-    if (m_eyes_rendered && compose_eyes)
+    // in single layer mode the eyes already hold what the headset shows
+    if (m_eyes_composed ||
+        (m_eyes_rendered && (compose_eyes || m_gl_layers)))
     {
+        GL::StateGuard guard;
+        glDisable(GL_SCISSOR_TEST);
         GLint prev_draw = 0;
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -1019,7 +1287,7 @@ void VRManager::composeSim(unsigned win_w, unsigned win_h)
 {
     static const bool compose = getenv("STK_VR_SIM_COMPOSE") != NULL;
     const bool panels = m_ui_ready || m_kb_ready;
-    if (!compose || !panels || !m_views_valid)
+    if (!compose || m_gl_layers || !panels || !m_views_valid)
         return;
     const GLuint window = irr_driver->getDefaultFramebuffer();
     GL::StateGuard guard;

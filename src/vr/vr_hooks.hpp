@@ -30,6 +30,9 @@ bool isDebug();
  *  debugPass() names what is drawn next. */
 void setGLDebug(bool debug);
 void debugPass(const char* name);
+/** --vr-gl-layers: draw menus, HUD, keyboard and pointers into the eye images
+ *  instead of using OpenXR quad layers. Before init(). */
+void forceGLLayers();
 void shutdown();
 /** Releases VR's sounds; must run before STK destroys the audio context. */
 void releaseAudio();
@@ -49,6 +52,7 @@ inline void setDebug(bool) {}
 inline bool isDebug() { return false; }
 inline void setGLDebug(bool) {}
 inline void debugPass(const char*) {}
+inline void forceGLLayers() {}
 inline void shutdown() {}
 inline void releaseAudio() {}
 inline bool isActive() { return false; }

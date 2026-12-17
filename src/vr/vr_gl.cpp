@@ -189,6 +189,11 @@ void main()
         o_color = vec4(texture(u_tex, v_uv).rgb, 1.0);
         return;
     }
+    if (u_shape == 4)
+    {
+        o_color = texture(u_tex, v_uv);     // alpha is premultiplied already
+        return;
+    }
     float a = v_color.a;
     vec3 c = v_color.rgb;
     if (u_shape == 1)

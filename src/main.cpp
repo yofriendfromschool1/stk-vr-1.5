@@ -684,6 +684,8 @@ void cmdLineHelp()
     "       --no-vr            Never start OpenXR, even if enabled in the config.\n"
     "       --vr-debug         Log VR steering wheel anchors and resets.\n"
     "       --vr-gl-debug      Log GL errors in VR with the pass they came from.\n"
+    "       --vr-gl-layers     Draw VR menus, HUD, keyboard and pointers into the\n"
+    "                          eye images instead of using OpenXR quad layers.\n"
     "       --vr-sim           Developer: simulate a headset, show both eyes side by\n"
     "                          side in the window (env STK_VR_SIM_YAW/_SHOT/_SHOT_PATH).\n"
     "       --log=N            Set the verbosity to a value between\n"
@@ -2322,6 +2324,8 @@ int main(int argc, char *argv[])
         {
             VR::setDebug(CommandLine::has("--vr-debug"));
             VR::setGLDebug(CommandLine::has("--vr-gl-debug"));
+            if (CommandLine::has("--vr-gl-layers"))
+                VR::forceGLLayers();
             VR::init(CommandLine::has("--vr"), CommandLine::has("--vr-sim"));
         }
 

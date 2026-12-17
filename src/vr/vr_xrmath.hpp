@@ -39,6 +39,23 @@ namespace Xr
         return v + t * q.w + a.crossProduct(t);
     }
 
+    /** `local`, given in `parent`'s space, expressed in the space `parent`
+     *  is given in. */
+    inline XrPosef compose(const XrPosef& parent, const XrPosef& local)
+    {
+        const XrQuaternionf& a = parent.orientation;
+        const XrQuaternionf& b = local.orientation;
+        const V3 p = vec(parent.position) + rotate(a, vec(local.position));
+        XrPosef out;
+        out.position = { p.X, p.Y, p.Z };
+        out.orientation = {
+            a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+            a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+            a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z };
+        return out;
+    }
+
     /** A flat rectangle: centre pose (+Z faces the viewer) and size (m). */
     struct Panel
     {

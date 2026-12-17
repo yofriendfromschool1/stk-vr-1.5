@@ -61,6 +61,7 @@ private:
     void draw(unsigned fbo);
 
 public:
+    static const int WIDTH = 1280, HEIGHT = 640;    // of its picture, pixels
     static VRKeyboard* get() { return s_instance; }
     static void create();
     static void destroy();

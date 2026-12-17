@@ -52,6 +52,17 @@ cmake .. -DCMAKE_BUILD_TYPE=RelWithDebInfo -DUSE_OPENXR=ON && make -j$(nproc)
 SDL_VIDEODRIVER=x11 ./bin/supertuxkart --vr      # X11/GLX binding (Wayland not supported yet)
 ```
 
+### Single layer mode (runtimes that refuse the panel swapchains)
+
+Menus, floating HUD, keyboard and pointers are normally OpenXR quad / overlay layers. If
+the runtime fails to create any of those swapchains (seen with WiVRn 26.11 on NVIDIA:
+`XR_ERROR_RUNTIME_FAILURE`, `VK_ERROR_OUT_OF_DEVICE_MEMORY` in `wivrn-server`), the game
+logs it once, stops asking, and draws all of them into the two eye images itself. All
+panels switch together, because a native quad layer would cover anything drawn into the
+eyes. `--vr-gl-layers` selects this mode from the start on any runtime. Text can be a
+little softer than with quad layers, as it is resampled into the eye images. The eye
+swapchains themselves are still required.
+
 ### Standalone Android: Meta Quest 2/3/3S and PICO 4 / 4 Ultra
 
 One `arm64-v8a` APK covers both. It uses OpenGL ES 3 and the Khronos OpenXR loader from
@@ -228,6 +239,8 @@ with a fake headset and shows both eyes side by side in the window.
 | `STK_VR_SIM_SHIELD=1`, `STK_VR_SIM_VIGNETTE=1`, `STK_VR_NO_EFX=1` | pretend shield / motion, test the no-EFX fallback |
 | `STK_VR_SIM_SHOT=<n>`, `STK_VR_SIM_SHOT_PATH=<tga>`, `STK_VR_SIM_SHOT_MENU=1` or `all` | screenshot after n frames |
 | `--vr-debug` (command line) | log wheel anchors and resets |
+| `--vr-gl-layers` (command line, also with a headset) | single layer mode (section 1); in the simulation the window shows the composited eye images |
+| `STK_VR_SIM_SRGB=1` | sRGB eye and panel images, as on a headset |
 | `--vr-gl-debug` (command line, also with a headset) | GL errors and driver messages, each with the render pass it came from; a self-check line at start shows the logging works |
 | `STK_VR_SIM_FOV=1` | lopsided fields of view like a real headset's (the plain simulation is symmetric and hides projection bugs) |
 | `STK_VR_SIM_LUMA=1` | log each eye's mean brightness every frame, to find flicker or eye mismatch |

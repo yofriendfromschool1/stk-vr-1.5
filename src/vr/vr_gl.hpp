@@ -103,8 +103,10 @@ namespace GL
     /** A vertex in OpenXR local space (pointer beams and panels). */
     struct XrVertex { float x, y, z, r, g, b, a, u, v; };
     /** XR_BEAM: soft edges towards |u| = 1. XR_DOT: a smooth disc with a glow
-     *  in u,v -1..1. XR_IMAGE: `texture` as it is, opaque. */
-    enum XrShape { XR_FLAT = 0, XR_BEAM = 1, XR_DOT = 2, XR_IMAGE = 3 };
+     *  in u,v -1..1. XR_IMAGE: `texture` as it is, opaque. XR_LAYER:
+     *  `texture` over the target by its own premultiplied alpha. */
+    enum XrShape
+    { XR_FLAT = 0, XR_BEAM = 1, XR_DOT = 2, XR_IMAGE = 3, XR_LAYER = 4 };
     /** Fills the current target with `texture`; `tonemap` applies the main
      *  view's filmic curve to a picture that is still linear light. */
     void drawCopy(unsigned texture, bool tonemap);

@@ -121,6 +121,7 @@ void setDebug(bool debug) { s_debug = debug; }
 bool isDebug() { return s_debug; }
 static bool s_gl_debug = false;
 void setGLDebug(bool debug) { s_gl_debug = debug; }
+void forceGLLayers() { VRManager::forceGLLayers(); }
 
 // ----------------------------------------------------------------------------
 bool init(bool force, bool simulate)
@@ -274,6 +275,7 @@ void presentGUI()
             VRKeyboard::get()->render();
         if (VRPointer::get())
             VRPointer::get()->render();
+        vr->composeGLLayers();      // single layer mode: all panels are drawn
     }
     if (vr && vr->isSim())
     {

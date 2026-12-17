@@ -269,8 +269,9 @@ void VRPointer::draw(const float view_projection[16], const Xr::V3& eye) const
 void VRPointer::render()
 {
     VRManager* vr = VRManager::get();
-    // the simulation composes the layers itself (VRManager::composeSim)
-    if (!vr || vr->isSim() || !isVisible())
+    // the simulation composes the layers itself (VRManager::composeSim),
+    // unless it is testing the single layer mode
+    if (!vr || (vr->isSim() && !vr->usesGLLayers()) || !isVisible())
         return;
     GL::StateGuard guard;
     GL::beginOverlays();
