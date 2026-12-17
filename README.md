@@ -1,5 +1,5 @@
 # SuperTuxKart 1.5 VR (`stk-vr-1.5`)
-
+https://youtu.be/rjF6mTFygJE
 Client-side OpenXR VR port of **SuperTuxKart 1.5** supporting **Windows PCVR**, **Linux PCVR (WiVRn / Monado / SteamVR)**, and **standalone Meta Quest 2** (`arm64-v8a` APK).
 
 Because `STK_VERSION` stays pinned to `1.5` and all VR changes are client-side and read-only against gameplay/physics/netcode, you can join standard **SuperTuxKart 1.5 online servers** alongside flat-screen players.
