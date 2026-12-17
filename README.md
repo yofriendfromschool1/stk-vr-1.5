@@ -15,6 +15,18 @@ Because `STK_VERSION` stays pinned to `1.5` and all VR changes are client-side a
 - **Single-Layer GL Compositing Fallback:** Automatically falls back from secondary OpenXR swapchains to in-eye GL texture compositing when a runtime rejects extra swapchains (fixes black menus on WiVRn / Monado with NVIDIA Linux drivers). Can also be forced with `--vr-gl-layers`.
 - **In-Game Audio & Stereo Lighting Fixes:** Opening VR Settings mid-race no longer starts main-menu music, and desktop stereo rendering guards OpenGL state, shadows, exposure, and post-processing buffers to prevent max-graphics dark/light pulsing.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/cockpit.png" alt="SuperTuxKart 1.5 VR cockpit view" width="100%">
+</p>
+
+| Main Menu & Laser Pointer | Rear-View Mirrors |
+| :---: | :---: |
+| ![Main menu in VR](docs/screenshots/main-menu.png) | ![Center and side rear-view mirrors](docs/screenshots/mirrors.png) |
+| **In-VR 3D Keyboard** | **3D Dashboard & Steering Wheel** |
+| ![In-VR 3D keyboard](docs/screenshots/keyboard.png) | ![3D dashboard and steering wheel](docs/screenshots/dashboard.png) |
+
 ## Downloads & Installation
 
 Grab the latest archive for your platform from the [Releases](https://github.com/yofriendfromschool1/stk-vr-1.5/releases) page.
