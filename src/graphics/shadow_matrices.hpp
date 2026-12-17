@@ -62,8 +62,12 @@ public:
     ShadowMatrices();
     ~ShadowMatrices();
 
+    /** Camera matrices for the next pass and, with `shadows`, the sun shadow
+     *  cascades fitted to what this camera sees. Without it the cascades of
+     *  the last call stay (VR: both eyes use one set). */
     void computeMatrixesAndCameras(scene::ICameraSceneNode *const camnode,
-                                   unsigned int width, unsigned int height);
+                                   unsigned int width, unsigned int height,
+                                   bool shadows = true);
     void addLight(const core::vector3df &pos);
     void updateSunOrthoMatrices();
     void renderShadowsDebug(const FrameBuffer* shadow_framebuffer,

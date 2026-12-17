@@ -20,6 +20,7 @@
 #include "modes/world.hpp"
 #include "vr/vr_audio.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_gl_state.hpp"
 #include "vr/vr_comfort.hpp"
 #include "vr/vr_input.hpp"
 #include "vr/vr_keyboard.hpp"
@@ -71,39 +72,55 @@ static void migrateConfig()
         UserConfigParams::m_vr_bumps = 0;
         UserConfigParams::m_vr_config_version = 3;
     }
+    // the mirror switch became a choice of which mirrors
+    if (version < 4)
+    {
+        if (!UserConfigParams::m_vr_mirror)
+            UserConfigParams::m_vr_mirror_mode = 0;
+        UserConfigParams::m_vr_config_version = 4;
+    }
 }   // migrateConfig
 
 #ifdef ANDROID
 /** The APK's data is unpacked once per STK version, and the version stays 1.5:
- *  an updated install would keep the old layout of the VR settings screen (and
- *  show none of the new rows), so that one file is copied again. */
-static void refreshSettingsLayout()
+ *  an updated install would keep the old VR settings layout (with none of the
+ *  new rows) and the old lighting shaders, so those files are copied again. */
+static void refreshUpdatedData()
 {
-    SDL_RWops* in = SDL_RWFromFile("data/gui/screens/vr_settings.stkgui", "rb");
-    if (!in)
-        return;
-    std::string text;
-    char buffer[4096];
-    size_t n;
-    while ((n = SDL_RWread(in, buffer, 1, sizeof(buffer))) > 0)
-        text.append(buffer, n);
-    SDL_RWclose(in);
-    const std::string path = file_manager->getAsset(FileManager::GUI_SCREEN,
-                                                    "vr_settings.stkgui");
-    FILE* out = text.empty() ? NULL : fopen(path.c_str(), "wb");
-    if (!out)
+    static const char* const files[] = { "gui/screens/vr_settings.stkgui",
+        "shaders/utils/getPosFromUVDepth.frag", "shaders/ssao.frag",
+        "shaders/sunlightshadow.frag", "shaders/pointlight.vert",
+        "shaders/simple_particle.frag" };
+    for (const char* name : files)
     {
-        Log::warn("VR", "Could not update %s", path.c_str());
-        return;
+        SDL_RWops* in = SDL_RWFromFile(
+            (std::string("data/") + name).c_str(), "rb");
+        if (!in)
+            continue;
+        std::string text;
+        char buffer[4096];
+        size_t n;
+        while ((n = SDL_RWread(in, buffer, 1, sizeof(buffer))) > 0)
+            text.append(buffer, n);
+        SDL_RWclose(in);
+        const std::string path = file_manager->getAsset(name);
+        FILE* out = text.empty() ? NULL : fopen(path.c_str(), "wb");
+        if (!out)
+        {
+            Log::warn("VR", "Could not update %s", path.c_str());
+            continue;
+        }
+        fwrite(text.data(), 1, text.size(), out);
+        fclose(out);
     }
-    fwrite(text.data(), 1, text.size(), out);
-    fclose(out);
-}   // refreshSettingsLayout
+}   // refreshUpdatedData
 #endif
 
 static bool s_debug = false;
 void setDebug(bool debug) { s_debug = debug; }
 bool isDebug() { return s_debug; }
+static bool s_gl_debug = false;
+void setGLDebug(bool debug) { s_gl_debug = debug; }
 
 // ----------------------------------------------------------------------------
 bool init(bool force, bool simulate)
@@ -125,8 +142,10 @@ bool init(bool force, bool simulate)
     if (ok)
     {
         migrateConfig();
+        if (s_gl_debug)
+            initGLDebug();
 #ifdef ANDROID
-        refreshSettingsLayout();
+        refreshUpdatedData();
 #endif
         VRInput::create();
         VRKeyboard::create();

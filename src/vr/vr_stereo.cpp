@@ -25,6 +25,8 @@
 #include "vr/vr_camera.hpp"
 #include "vr/vr_dash.hpp"
 #include "vr/vr_gl.hpp"
+#include "vr/vr_gl_state.hpp"
+#include "vr/vr_hooks.hpp"
 #include "vr/vr_hud.hpp"
 #include "vr/vr_input.hpp"
 #include "vr/vr_manager.hpp"
@@ -221,10 +223,10 @@ void updateDashboard(Camera* camera)
 }   // updateDashboard
 
 // ----------------------------------------------------------------------------
-void updateMirror(float dt)
+void updateMirror(ShaderBasedRenderer* renderer, float dt)
 {
     if (VRMirror::get())
-        VRMirror::get()->update(dt);
+        VRMirror::get()->update(renderer, dt);
 }   // updateMirror
 
 // ----------------------------------------------------------------------------
@@ -268,10 +270,39 @@ void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node)
     // The camera node is parented to the scene root, but its absolute
     // transform is only refreshed in OnAnimate (already run this frame).
     node->updateAbsolutePosition();
+    // the node's own near plane too: ambient occlusion and the first shadow
+    // cascade are worked out from it (it rebuilds the projection, so first)
+    node->setNearValue(Tuning::EYE_NEAR_PLANE);
     node->setProjectionMatrix(
         vr->getProjection(eye, Tuning::EYE_NEAR_PLANE, node->getFarValue()),
         false);
 }   // setupEyeCamera
+
+// ----------------------------------------------------------------------------
+void setupShadowCamera(irr::scene::ICameraSceneNode* node)
+{
+    VRManager* vr = VRManager::get();
+    const bool flip = VRInput::get() && VRInput::get()->isLookBackButtonHeld();
+    irr::core::vector3df pos[2], target[2], up[2];
+    for (int eye = 0; eye < 2; eye++)
+        VRCamera::get()->getEyeCamera(eye, flip, pos[eye], target[eye],
+                                      up[eye]);
+    const irr::core::vector3df middle = (pos[0] + pos[1]) * 0.5f;
+    node->setPosition(middle);
+    node->setTarget(middle + (target[0] - pos[0]));
+    node->setUpVector(up[0]);
+    node->updateAbsolutePosition();
+    // the union of both fields of view, with a little to spare
+    const XrFovf& l = vr->getEyeView(0).xr_fov;
+    const XrFovf& r = vr->getEyeView(1).xr_fov;
+    node->setNearValue(Tuning::EYE_NEAR_PLANE);
+    node->setProjectionMatrix(VRManager::getProjection(
+        1.08f * tanf(std::min(l.angleLeft, r.angleLeft)),
+        1.08f * tanf(std::max(l.angleRight, r.angleRight)),
+        1.08f * tanf(std::max(l.angleUp, r.angleUp)),
+        1.08f * tanf(std::min(l.angleDown, r.angleDown)),
+        Tuning::EYE_NEAR_PLANE, node->getFarValue()), false);
+}   // setupShadowCamera
 
 // ----------------------------------------------------------------------------
 void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
@@ -279,6 +310,8 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
 {
     // Overlays are drawn after the scene was blitted into the eye image:
     // first re-create the scene depth so they are occluded correctly.
+    debugPass("cockpit overlays");
+    GL::StateGuard guard;
     GL::EyeMatrices m;
     m.view = irr_driver->getViewMatrix();
     m.proj = irr_driver->getProjMatrix();

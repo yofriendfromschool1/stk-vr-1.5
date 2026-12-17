@@ -20,44 +20,69 @@
 
 #include <irrlicht.h>
 #include <memory>
+#include <vector>
 
-class RenderTarget;
+class RTT;
+class ShaderBasedRenderer;
 
 namespace VR
 {
 namespace Tuning
 {
-    /** Mirror centre relative to the eye anchor (right, up, forward) in
-     *  metres, before the user's height/tilt offsets. */
-    const float MIRROR_UP        = 0.21f;
+    /** Centre mirror, relative to the driver's eye (metres at world scale 1,
+     *  before the user's height and tilt). */
+    const float MIRROR_UP        = 0.215f;
     const float MIRROR_FWD       = 0.55f;
-    /** Physical mirror size (metres); aspect matches the 512x160 targets. */
-    const float MIRROR_WIDTH     = 0.36f;
-    const float MIRROR_BORDER    = 0.012f;
-    /** Horizontal field of view of the rear camera (degrees). */
-    const float MIRROR_HFOV_DEG  = 130.0f;
-    /** Rear camera pitch towards the road (degrees, positive = down). */
-    const float MIRROR_PITCH_DEG = 6.0f;
+    const float MIRROR_WIDTH     = 0.30f;
+    const float MIRROR_HEIGHT    = 0.15f;
+    /** Side mirrors: below the eyes, ahead of them, and out to the sides by
+     *  half the kart's width, kept within these limits. */
+    const float WING_DOWN        = 0.07f;
+    const float WING_FWD         = 0.52f;
+    const float WING_OUT_MIN     = 0.38f;
+    const float WING_OUT_MAX     = 0.52f;
+    const float WING_WIDTH       = 0.17f;
+    const float WING_HEIGHT      = 0.105f;
+    /** Horizontal fields of view and how the side cameras look outwards
+     *  (degrees); all tipped down towards the road. */
+    const float MIRROR_HFOV_DEG  = 75.0f;
+    const float WING_HFOV_DEG    = 50.0f;
+    const float WING_YAW_DEG     = 18.0f;
+    const float MIRROR_PITCH_DEG = 4.0f;
 }
 
-/** Optional client-side cockpit rear-view mirror. One rear-facing camera
- *  pass renders into a small offscreen texture BEFORE the eye loop; the
- *  framed mirror quad is then drawn in cockpit space in both eye passes.
- *  Strictly visual: looking at it never sets look_back. When disabled no
- *  render pass happens and all resources are released (zero GPU cost). */
+/** The kart's rear view mirrors: a centre one and, optionally, one on each
+ *  side, each a small lightweight view rendered before the eyes and shown on
+ *  glass in a housing fixed to the cockpit. Strictly visual: looking into one
+ *  never sets look_back. Switched off, they cost nothing. */
 class VRMirror
 {
+public:
+    enum { CENTRE = 0, LEFT = 1, RIGHT = 2, COUNT = 3 };
+
 private:
-    std::unique_ptr<RenderTarget> m_target;
+    struct Glass
+    {
+        unsigned fbo = 0, texture = 0;
+        unsigned w = 0, h = 0;
+        bool valid = false;
+    };
+    Glass m_glass[COUNT];
+    /** The renderer's buffers: one set for the centre, one the sides share. */
+    std::unique_ptr<RTT> m_buffers[2];
     irr::scene::ICameraSceneNode* m_camera = NULL;
-    unsigned m_w = 0, m_h = 0;
-    unsigned m_texture = 0;
     unsigned m_frame = 0;
-    bool m_has_content = false;
 
     static VRMirror* s_instance;
-    static void sizeFor(int quality, unsigned& w, unsigned& h);
-    void createResources(unsigned w, unsigned h);
+    static int count();
+    bool createResources(int quality, int mirrors);
+    void render(ShaderBasedRenderer* renderer, int which, float dt);
+    /** Where a glass is: centre and its right, up and towards-the-driver
+     *  unit vectors, all in cockpit space. */
+    void place(int which, irr::core::vector3df& centre,
+               irr::core::vector3df& right, irr::core::vector3df& up,
+               irr::core::vector3df& normal) const;
+    void drawHousing(const GL::EyeMatrices& m, int which) const;
 
 public:
     static VRMirror* get() { return s_instance; }
@@ -65,17 +90,13 @@ public:
     static void destroy();
     ~VRMirror();
 
-    static bool isEnabled();
-    /** Renders the rear view (if enabled and due this frame). The caller
-     *  (ShaderBasedRenderer::renderVR) saves and restores its own RTT
-     *  pointer around this call. */
-    void update(float dt);
-    /** Frees the offscreen target and camera node. Same RTT caveat as
-     *  update(). */
+    static bool isEnabled() { return count() > 0; }
+    /** Renders the mirrors that are due this frame. */
+    void update(ShaderBasedRenderer* renderer, float dt);
+    /** Frees the buffers and the camera. */
     void release();
-    /** Draws the frame and the mirror surface in the current eye pass. */
+    /** Draws the mirrors in the current eye pass. */
     void draw(const GL::EyeMatrices& m);
-    bool hasTexture() const { return m_has_content && m_texture != 0; }
 };   // VRMirror
 
 }   // namespace VR

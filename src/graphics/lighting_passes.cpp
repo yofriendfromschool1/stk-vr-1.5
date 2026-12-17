@@ -413,7 +413,7 @@ void LightingPasses::renderEnvMap(GLuint normal_depth_texture,
             albedo_buffer,
             ssao_texture,
             diffuse_color_texture);
-        IBLShader::getInstance()->setUniforms(int(
+        IBLShader::getInstance()->setUniforms(int(!m_no_history_reflections &&
             GE::getGEConfig()->m_screen_space_reflection_type != GE::GSSRT_DISABLED));
     }
 

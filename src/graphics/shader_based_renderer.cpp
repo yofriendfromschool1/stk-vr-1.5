@@ -111,10 +111,12 @@ void ShaderBasedRenderer::uploadLightingData() const
 
 // ----------------------------------------------------------------------------
 void ShaderBasedRenderer::computeMatrixesAndCameras(scene::ICameraSceneNode *const camnode,
-                                                    unsigned int width, unsigned int height)
+                                                    unsigned int width, unsigned int height,
+                                                    bool shadows)
 {
     m_current_screen_size = core::vector2df((float)width, (float)height);
-    m_shadow_matrices.computeMatrixesAndCameras(camnode, width, height);
+    m_shadow_matrices.computeMatrixesAndCameras(camnode, width, height,
+                                                shadows);
 }   // computeMatrixesAndCameras
 
 // ----------------------------------------------------------------------------
@@ -244,14 +246,19 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
     m_draw_calls.prepareDrawCalls(camnode);
     PROFILER_POP_CPU_MARKER();
     PROFILER_PUSH_CPU_MARKER("Update Light Info", 0xFF, 0x0, 0x0);
-    m_lighting_passes.updateLightsInfo(camnode, dt);
+    // (the call fades lights in and switches off the ones beyond the limit:
+    // once a frame, from the driver's seat, not once per VR pass)
+    if (!m_keep_lights)
+        m_lighting_passes.updateLightsInfo(camnode, dt);
     PROFILER_POP_CPU_MARKER();
 
     // Shadows
-    if (CVS->isShadowEnabled() && hasShadow)
+    if (CVS->isShadowEnabled() && hasShadow && !m_keep_shadow_maps)
     {
+        VR::debugPass("shadow maps");
         renderShadows();
     }
+    VR::debugPass("solid geometry");
 
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LEQUAL);
@@ -273,13 +280,25 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
     {
         PROFILER_PUSH_CPU_MARKER("- SSAO", 0xFF, 0xFF, 0x00);
         ScopedGPUTimer Timer(irr_driver->getGPUTimer(Q_SSAO));
-        if (UserConfigParams::m_ssao)
+        VR::debugPass("ambient occlusion");
+        if (m_mirror_pass)
+        {
+            // the lighting reads it: nothing occluded
+            if (CVS->isEXTColorBufferFloatUsable())
+            {
+                m_rtts->getFBO(FBO_HALF1_R).bind();
+                glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+            }
+        }
+        else if (UserConfigParams::m_ssao)
             renderSSAO();
         PROFILER_POP_CPU_MARKER();
     }
 
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     // Lights
+    VR::debugPass("lights");
     {
         PROFILER_PUSH_CPU_MARKER("- Light", 0x00, 0xFF, 0x00);
         m_rtts->getFBO(FBO_COMBINED_DIFFUSE_SPECULAR).bind();
@@ -304,7 +323,9 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
 
     const Track * const track = Track::getCurrentTrack();
     // Render discrete lights scattering
-    if (UserConfigParams::m_light_scatter && track && track->isFogEnabled())
+    VR::debugPass("light scattering");
+    if (UserConfigParams::m_light_scatter && track && track->isFogEnabled() &&
+        !m_mirror_pass)
     {
         PROFILER_PUSH_CPU_MARKER("- Light Scatter", 0xFF, 0x00, 0x00);
         ScopedGPUTimer Timer(irr_driver->getGPUTimer(Q_LIGHTSCATTER));
@@ -316,7 +337,8 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
     }
 
     // Render anything glowing.
-    if (UserConfigParams::m_glow)
+    VR::debugPass("glow");
+    if (UserConfigParams::m_glow && !m_mirror_pass)
     {
         PROFILER_PUSH_CPU_MARKER("- Glow", 0xFF, 0xFF, 0x00);
         ScopedGPUTimer Timer(irr_driver->getGPUTimer(Q_GLOW));
@@ -330,8 +352,9 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
         PROFILER_POP_CPU_MARKER();
     } // end glow
 
+    VR::debugPass("combine and sky");
     m_rtts->getFBO(FBO_COLORS).bind();
-    glClear(UserConfigParams::m_glow ? GL_COLOR_BUFFER_BIT :
+    glClear(UserConfigParams::m_glow && !m_mirror_pass ? GL_COLOR_BUFFER_BIT :
         GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
     {
@@ -380,10 +403,11 @@ void ShaderBasedRenderer::renderSceneDeferred(scene::ICameraSceneNode * const ca
         PROFILER_POP_CPU_MARKER();
     }
 
-    if (UserConfigParams::m_glow)
+    if (UserConfigParams::m_glow && !m_mirror_pass)
     {
         m_post_processing->renderGlow(m_rtts->getFBO(FBO_QUARTER1));
     }
+    VR::debugPass("transparent and particles");
 
     // Render transparent
     {
@@ -895,13 +919,6 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     // STK's race GUI reads the "active camera"; the flat path sets it with
     // camera->activate() (without touching Irrlicht or the viewport here).
     camera->activate(false);
-    // Rear-view mirror: one extra low-resolution pass, before the eyes. It
-    // swaps the renderer's RTT pointer, so restore our own afterwards.
-    {
-        RTT* const main_rtt = m_rtts;
-        VR::Stereo::updateMirror(dt);
-        m_rtts = main_rtt;
-    }
     irr_driver->getSceneManager()->setActiveCamera(camnode);
     if (rg) rg->preRenderCallback(camera);
 
@@ -919,11 +936,27 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     const core::vector3df saved_pos = camnode->getPosition();
     const core::vector3df saved_target = camnode->getTarget();
     const core::vector3df saved_up = camnode->getUpVector();
+    const float saved_near = camnode->getNearValue();
+
+    // The sun's shadows: once a frame, for a view that covers both eyes, so
+    // both see the same ones. (First, the mirrors cull by them too.)
+    VR::debugPass("shadow cascades");
+    SP::sp_cur_player = 0;
+    VR::Stereo::setupShadowCamera(camnode);
+    computeMatrixesAndCameras(camnode, m_rtts->getWidth(),
+                              m_rtts->getHeight(), true);
+    bool first_pass = true;
+
+    // Rear view mirrors: small lightweight passes before the eyes.
+    VR::Stereo::updateMirror(this, dt);
+    irr_driver->getSceneManager()->setActiveCamera(camnode);
 
     // the boost's radial blur, for the eyes only when the player wants it off
     const bool saved_blur = UserConfigParams::m_motionblur;
     if (VR::Stereo::reduceEffects())
         UserConfigParams::m_motionblur = false;
+    m_post_processing->m_stereo_eye = true;
+    m_lighting_passes.m_no_history_reflections = true;
     for (int eye = 0; eye < 2; eye++)
     {
         unsigned fbo = 0, w = 0, h = 0;
@@ -933,13 +966,21 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
 
         VR::Stereo::setupEyeCamera(eye, camnode);
         computeMatrixesAndCameras(camnode, m_rtts->getWidth(),
-                                  m_rtts->getHeight());
+                                  m_rtts->getHeight(), false);
+        VR::debugPass(eye == 0 ? "left eye" : "right eye");
 
         FrameBuffer *scene_fbo = NULL;
         if (CVS->isDeferredEnabled())
         {
+            m_keep_shadow_maps = m_keep_lights = !first_pass;
             renderSceneDeferred(camnode, dt, track->hasShadows(), false);
+            m_keep_shadow_maps = m_keep_lights = false;
+            first_pass = false;
+            // the boost's motion blur compares with this eye's last view
+            camera->setPreviousPVMatrix(m_eye_prev_pv[eye]);
+            VR::debugPass("post processing");
             scene_fbo = m_post_processing->render(camnode, is_race, m_rtts);
+            m_eye_prev_pv[eye] = irr_driver->getProjViewMatrix();
         }
         else
         {
@@ -963,8 +1004,12 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     }
     VR::Stereo::end();
     UserConfigParams::m_motionblur = saved_blur;
+    m_post_processing->m_stereo_eye = false;
+    m_lighting_passes.m_no_history_reflections = false;
+    VR::debugPass("menus and HUD");
 
     // Hand the camera node back to STK exactly as it was.
+    camnode->setNearValue(saved_near);
     camnode->setProjectionMatrix(saved_projection, false);
     camnode->setPosition(saved_pos);
     camnode->setTarget(saved_target);
@@ -1000,6 +1045,30 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     m_post_processing->update(dt);
     return true;
 }   // renderVR
+
+// ----------------------------------------------------------------------------
+void ShaderBasedRenderer::renderMirrorView(scene::ICameraSceneNode* camera,
+                                           RTT* rtts, float dt)
+{
+    RTT* const saved_rtts = m_rtts;
+    const core::vector2df saved_size = m_current_screen_size;
+    m_rtts = rtts;
+    SP::sp_cur_player = 0;
+    SP::sp_cur_buf_id[0] = (SP::sp_cur_buf_id[0] + 1) % 3;
+    irr_driver->getSceneManager()->setActiveCamera(camera);
+    computeMatrixesAndCameras(camera, rtts->getWidth(), rtts->getHeight(),
+                              false);
+    m_mirror_pass = m_keep_lights = true;
+    m_lighting_passes.m_no_history_reflections = true;
+    if (CVS->isDeferredEnabled())
+        renderSceneDeferred(camera, dt, false, true);
+    else
+        renderScene(camera, dt, false, true);
+    m_mirror_pass = m_keep_lights = false;
+    m_lighting_passes.m_no_history_reflections = false;
+    m_rtts = saved_rtts;
+    m_current_screen_size = saved_size;
+}   // renderMirrorView
 #endif   // ENABLE_OPENXR
 
 // ----------------------------------------------------------------------------

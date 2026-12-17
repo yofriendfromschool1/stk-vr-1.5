@@ -14,6 +14,7 @@
 #ifdef ENABLE_OPENXR
 
 #include "vr/vr_hud.hpp"
+#include "vr/vr_gl_state.hpp"
 
 #include "config/user_config.hpp"
 #include "graphics/2dutils.hpp"
@@ -142,6 +143,7 @@ bool VRHud::capture(Camera* camera, RaceGUIBase* gui, float dt)
     if (win.Width < 16 || win.Height < 16 || !ensure(win.Width, win.Height))
         return false;
 
+    GL::StateGuard guard;
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
     GL::resetViewport(win.Width, win.Height);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

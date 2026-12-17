@@ -24,6 +24,7 @@
 #include "guiengine/widgets/CGUIEditBox.hpp"
 #include "utils/string_utils.hpp"
 #include "vr/vr_gl.hpp"
+#include "vr/vr_gl_state.hpp"
 #include "vr/vr_input.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_ui_quad.hpp"
@@ -421,7 +422,10 @@ void VRKeyboard::render()
         return;
     GLint previous = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous);
-    draw(fbo);
+    {
+        GL::StateGuard guard;
+        draw(fbo);
+    }
     GL::logErrors("keyboard");
     GL::restoreState();
     glBindFramebuffer(GL_FRAMEBUFFER, irr_driver->getDefaultFramebuffer());

@@ -26,6 +26,10 @@ bool init(bool force, bool simulate = false);
 /** --vr-debug: log wheel anchors and resets. */
 void setDebug(bool debug);
 bool isDebug();
+/** --vr-gl-debug: GL errors and driver messages with the pass they came from;
+ *  debugPass() names what is drawn next. */
+void setGLDebug(bool debug);
+void debugPass(const char* name);
 void shutdown();
 /** Releases VR's sounds; must run before STK destroys the audio context. */
 void releaseAudio();
@@ -43,6 +47,8 @@ void presentGUI();
 inline bool init(bool, bool = false) { return false; }
 inline void setDebug(bool) {}
 inline bool isDebug() { return false; }
+inline void setGLDebug(bool) {}
+inline void debugPass(const char*) {}
 inline void shutdown() {}
 inline void releaseAudio() {}
 inline bool isActive() { return false; }

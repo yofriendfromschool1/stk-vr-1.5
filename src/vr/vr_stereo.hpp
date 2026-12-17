@@ -21,6 +21,8 @@
 class Camera;
 class RaceGUIBase;
 
+class ShaderBasedRenderer;
+
 namespace VR
 {
 /** The bridge between STK's renderer (ShaderBasedRenderer::renderVR) and the
@@ -51,12 +53,15 @@ bool reduceEffects();
     void updateDashboard(Camera* camera);
     /** Rear-view mirror pass; call before the eye loop. The renderer must
      *  save/restore its RTT pointer around this call. */
-    void updateMirror(float dt);
+    void updateMirror(ShaderBasedRenderer* renderer, float dt);
     /** Frees per-world resources (mirror target). Same RTT caveat. */
     void releaseWorldResources();
     bool acquireEye(int eye, unsigned& fbo, unsigned& w, unsigned& h);
     /** Positions the camera node for the eye and sets its projection. */
     void setupEyeCamera(int eye, irr::scene::ICameraSceneNode* node);
+    /** One view from between the eyes that covers what both see: the sun's
+     *  shadow cascades are fitted to it once a frame. */
+    void setupShadowCamera(irr::scene::ICameraSceneNode* node);
     /** Draws the in-cockpit overlays (3D HUD, mirror quad, wheel, hands)
      *  into the currently bound eye framebuffer, then releases the eye.
      *  `scene_depth` is STK's scene depth (may be 0 when unavailable). */

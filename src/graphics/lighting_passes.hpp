@@ -58,6 +58,10 @@ private:
                                 GLuint depth_stencil_texture);
 
 public:
+    /** Screen space reflections read the last picture drawn, which in VR is
+     *  the other eye's (or a mirror's): leave them out then. */
+    bool m_no_history_reflections = false;
+
     LightingPasses(): m_point_light_count(0){}
     
     void updateLightsInfo(irr::scene::ICameraSceneNode * const camnode,

@@ -141,23 +141,18 @@ const std::vector<Row>& rows()
     r.push_back(enumRow("vr_recenter", UserConfigParams::m_vr_recenter_button,
         { L"Hold left stick", L"Hold right stick", L"Menu button only" }));
 
-    r.push_back(boolRow("vr_mirror", UserConfigParams::m_vr_mirror));
+    r.push_back(enumRow("vr_mirror", UserConfigParams::m_vr_mirror_mode,
+        { L"Off", L"Center only", L"Center + side" }));
     r.push_back(enumRow("vr_mirror_quality", UserConfigParams::m_vr_mirror_quality,
         { L"Low", L"Medium", L"High" }));
-    {
-        Row m;
-        m.id = "vr_mirror_rate";
-        m.labels = { L"Full rate", L"Half rate" };
-        m.get_index = []() { return UserConfigParams::m_vr_mirror_half_rate ? 1 : 0; };
-        m.set_index = [](int i) { UserConfigParams::m_vr_mirror_half_rate = (i != 0); };
-        r.push_back(m);
-    }
+    r.push_back(enumRow("vr_mirror_rate", UserConfigParams::m_vr_mirror_rate,
+        { L"Every frame", L"Half rate", L"Alternating" }));
     r.push_back(floatRow("vr_mirror_height", UserConfigParams::m_vr_mirror_height,
         -10.0f, 10.0f, 1.0f, " cm", 0.01f));
     r.push_back(floatRow("vr_mirror_tilt", UserConfigParams::m_vr_mirror_tilt,
         -20.0f, 20.0f, 2.0f, " deg"));
     r.push_back(enumRow("vr_hud_mode", UserConfigParams::m_vr_hud_mode,
-        { L"Dashboard", L"Floating", L"Off" }));
+        { L"Dash", L"Floating", L"Off" }));
     r.push_back(floatRow("vr_hud_scale", UserConfigParams::m_vr_hud_scale,
         50.0f, 200.0f, 10.0f, "%", 0.01f));
     r.push_back(floatRow("vr_hud_height", UserConfigParams::m_vr_hud_height,

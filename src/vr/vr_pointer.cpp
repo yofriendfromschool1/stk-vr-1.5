@@ -19,6 +19,7 @@
 #include "guiengine/engine.hpp"
 #include "guiengine/widget.hpp"
 #include "vr/vr_gl.hpp"
+#include "vr/vr_gl_state.hpp"
 #include "vr/vr_input.hpp"
 #include "vr/vr_keyboard.hpp"
 #include "vr/vr_manager.hpp"
@@ -271,6 +272,7 @@ void VRPointer::render()
     // the simulation composes the layers itself (VRManager::composeSim)
     if (!vr || vr->isSim() || !isVisible())
         return;
+    GL::StateGuard guard;
     GL::beginOverlays();
     for (int eye = 0; eye < 2; eye++)
     {

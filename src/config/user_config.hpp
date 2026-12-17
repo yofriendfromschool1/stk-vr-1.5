@@ -637,9 +637,15 @@ namespace UserConfigParams
             PARAM_DEFAULT( IntUserConfigParam(STK_VR_MOBILE ? 0 : 1,
             "vr_mirror_quality", &m_vr_group, "Mirror quality: 0 = low, 1 = medium, 2 = high") );
 
-    PARAM_PREFIX BoolUserConfigParam         m_vr_mirror_half_rate
-            PARAM_DEFAULT( BoolUserConfigParam(STK_VR_MOBILE != 0,
-            "vr_mirror_half_rate", &m_vr_group, "Update the mirror every second frame") );
+    PARAM_PREFIX IntUserConfigParam          m_vr_mirror_mode
+            PARAM_DEFAULT( IntUserConfigParam(2, "vr_mirrors",
+            &m_vr_group,
+            "Rear view mirrors: 0 = off, 1 = centre only, 2 = centre and side mirrors") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_mirror_rate
+            PARAM_DEFAULT( IntUserConfigParam(STK_VR_MOBILE != 0 ? 2 : 0,
+            "vr_mirror_update", &m_vr_group,
+            "Mirror update: 0 = every frame, 1 = every other frame, 2 = centre every frame, sides in turn") );
 
     PARAM_PREFIX FloatUserConfigParam        m_vr_mirror_height
             PARAM_DEFAULT( FloatUserConfigParam(0.0f, "vr_mirror_height",

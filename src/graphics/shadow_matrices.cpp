@@ -35,6 +35,7 @@
 #include <ICameraSceneNode.h>
 #include <ISceneManager.h>
 #include <SViewFrustum.h>
+#include <algorithm>
 
 #define MAX2(a, b) ((a) > (b) ? (a) : (b))
 #define MIN2(a, b) ((a) > (b) ? (b) : (a))
@@ -196,7 +197,8 @@ core::matrix4 ShadowMatrices::getTightestFitOrthoProj(const core::matrix4 &trans
  *   \param height of the rendering viewport
  */
 void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const camnode,
-                                               unsigned int width, unsigned int height)
+                                               unsigned int width, unsigned int height,
+                                               bool shadows)
 {
     camnode->render();
     irr_driver->setProjMatrix(irr_driver->getVideoDriver()
@@ -214,6 +216,18 @@ void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const ca
     memcpy(&m_mat_ubo[32], irr_driver->getInvViewMatrix().pointer(),  16 * sizeof(float));
     memcpy(&m_mat_ubo[48], irr_driver->getInvProjMatrix().pointer(),  16 * sizeof(float));
     memcpy(&m_mat_ubo[64], irr_driver->getProjViewMatrix().pointer(), 16 * sizeof(float));
+
+    if (!shadows)
+    {
+        m_mat_ubo[144] = float(width);
+        m_mat_ubo[145] = float(height);
+        return;
+    }
+    // each cascade is the camera's own projection with other near and far
+    // planes. (setNearValue() would rebuild a centred one from the field of
+    // view and throw an off centre projection away.)
+    const core::matrix4 own_projection = camnode->getProjectionMatrix();
+    const bool perspective = own_projection.pointer()[11] == 1.0f;
 
     m_sun_cam->render();
     for (unsigned i = 0; i < 4; i++)
@@ -248,8 +262,22 @@ void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const ca
         {
             core::matrix4 tmp_matrix;
 
-            camnode->setFarValue(FarValues[i]);
-            camnode->setNearValue(NearValues[i]);
+            // the first cascade starts no further out than the camera does
+            const float slice_near = i == 0 ?
+                std::min(NearValues[0], oldnear) : NearValues[i];
+            if (perspective)
+            {
+                core::matrix4 slice = own_projection;
+                float* p = slice.pointer();
+                p[10] = FarValues[i] / (FarValues[i] - slice_near);
+                p[14] = -slice_near * p[10];
+                camnode->setProjectionMatrix(slice, false);
+            }
+            else
+            {
+                camnode->setFarValue(FarValues[i]);
+                camnode->setNearValue(slice_near);
+            }
             camnode->render();
             const scene::SViewFrustum *frustrum = camnode->getViewFrustum();
             float tmp[24] = {
@@ -293,8 +321,13 @@ void ShadowMatrices::computeMatrixesAndCameras(scene::ICameraSceneNode *const ca
         }
         assert(m_sun_ortho_matrices.size() == 4);
         // reset normal camera
-        camnode->setNearValue(oldnear);
-        camnode->setFarValue(oldfar);
+        if (perspective)
+            camnode->setProjectionMatrix(own_projection, false);
+        else
+        {
+            camnode->setNearValue(oldnear);
+            camnode->setFarValue(oldfar);
+        }
         camnode->render();
 
         size_t size = m_sun_ortho_matrices.size();

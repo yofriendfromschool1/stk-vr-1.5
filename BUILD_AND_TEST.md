@@ -98,7 +98,10 @@ menu). Stored in the user config, `<VR>` group:
 * world scale 0.50x to 2.00x (above 1 the world looks bigger)
 * steering mode, wheel sensitivity / deadzone / full-lock angle (default 125 degrees)
 * haptics, look-back fire angle, seat height, recenter binding
-* rear-view mirror (on by default), quality, update rate, height, tilt
+* rear-view mirrors: **Center + side** (default) / Center only / Off; quality Low, Medium
+  (default) or High (centre 256x128, 512x256, 768x384; sides 192x128, 320x192, 480x288);
+  update rate Every frame (PC default) / Half rate / Alternating (standalone default:
+  centre every frame, one side per frame); height and tilt
 * race HUD: **3D dashboard** (default) / floating stereo / off, scale, height, distance,
   opacity
 * **Comfort** column, every entry **Off** by default. All of them change only what the
@@ -146,8 +149,13 @@ menu). Stored in the user config, `<VR>` group:
    * **Menus in a race** (pause, options, VR settings, results) sit on a screen in the
      dashboard. Outside a race they float in front of you. Opening VR Settings from the
      pause menu must not start the main menu music.
-   * **Rear-view mirror**: shows the road behind with correct left/right; with the mirror
-     off there is no extra render pass; glancing at it never sets look-back.
+   * **Rear-view mirrors**: one above the sightline, one on each front shoulder. A kart
+     passing on your left shows on the left. Your hands and the dashboard can hide them.
+     Off: no extra render pass. Glancing at them never sets look-back. Mirrors are drawn
+     without sun shadows, so they look brighter than the road in deep shade.
+   * **Max graphics on PC** (dynamic lights, shadows 2048, PCSS, SSAO, glow, bloom,
+     light shafts, SSR): no whole-view flicker on Black Forest, Volcano Island or Mines,
+     and both eyes equally bright.
    * **Driver**: on every stock kart the character's own arms (wings, fins) follow your
      hands and no extra arms appear; finger rigs curl with grip/trigger. A characterless
      add-on kart (e.g. *The Black Hole*) shows gloves and sleeves.
@@ -188,7 +196,9 @@ unless noted. They are `Tuning::` constants (rebuild) except the config values.
 | `GRAB_ON`, `GRAB_OFF`, `RELEASE_DELAY` | 0.72, 0.42, 0.08 s | grip thresholds and release debounce |
 | `WHEEL_MIN_RADIUS`, `WHEEL_RETURN_SPEED`, `WHEEL_TICK_DEG` | 0.04, 90, 30 | dead hub, self-centring (deg/s, plus a proportional pull), detent spacing |
 | `HAPTIC_GAIN` | 1.0 | global haptic gain (config `vr_haptics` scales it) |
-| `MIRROR_UP`, `MIRROR_FWD`, `MIRROR_WIDTH`, `MIRROR_HFOV_DEG`, `MIRROR_PITCH_DEG` (`vr_mirror.hpp`) | 0.21, 0.55, 0.36, 130, 6 | mirror position/size and rear camera |
+| `MIRROR_UP`, `MIRROR_FWD`, `MIRROR_WIDTH`, `MIRROR_HEIGHT` (`vr_mirror.hpp`) | 0.215, 0.55, 0.30, 0.15 | centre mirror position and size |
+| `WING_DOWN`, `WING_FWD`, `WING_OUT_MIN/MAX`, `WING_WIDTH/HEIGHT` | 0.07, 0.52, 0.38/0.52, 0.17/0.105 | side mirrors; how far out follows the kart's width |
+| `MIRROR_HFOV_DEG`, `WING_HFOV_DEG`, `WING_YAW_DEG`, `MIRROR_PITCH_DEG` | 75, 50, 18, 4 | rear cameras (degrees) |
 | `DASH_DOWN`, `DASH_FWD`, `CLUSTER_HALF_W/H` (`vr_dash.hpp`) | 0.195, 0.52, 0.130/0.065 | instrument cluster; it moves further out if the kart's wheel is in the way |
 | `CONSOLE_RIGHT`, `CONSOLE_DOWN`, `SCREEN_HALF_W/H` | 0.255, 0.010, 0.051/0.0595 | item and map screens |
 | `DOCK_DOWN`, `DOCK_FWD`, `DOCK_WIDTH` | 0.09, 0.80, 0.80 | menu screen during a race |
@@ -218,6 +228,10 @@ with a fake headset and shows both eyes side by side in the window.
 | `STK_VR_SIM_SHIELD=1`, `STK_VR_SIM_VIGNETTE=1`, `STK_VR_NO_EFX=1` | pretend shield / motion, test the no-EFX fallback |
 | `STK_VR_SIM_SHOT=<n>`, `STK_VR_SIM_SHOT_PATH=<tga>`, `STK_VR_SIM_SHOT_MENU=1` or `all` | screenshot after n frames |
 | `--vr-debug` (command line) | log wheel anchors and resets |
+| `--vr-gl-debug` (command line, also with a headset) | GL errors and driver messages, each with the render pass it came from; a self-check line at start shows the logging works |
+| `STK_VR_SIM_FOV=1` | lopsided fields of view like a real headset's (the plain simulation is symmetric and hides projection bugs) |
+| `STK_VR_SIM_LUMA=1` | log each eye's mean brightness every frame, to find flicker or eye mismatch |
+| `STK_VR_SIM_SHOT_RANGE="first,last"` | screenshot every frame in that range |
 | `STK_VR_DEBUG_INPUT/AUDIO/IK=1`, `STK_VR_DUMP_BONES=1`, `STK_VR_NO_IK=1`, `STK_VR_SHOW_HEAD=1` | traces |
 
 ## 6. What was and was not verified
@@ -233,9 +247,15 @@ and link and the arm64 APK builds.
 * In `--vr-sim`: the model's wheel turns in its own plane on Tux, Pidgin and Nolok;
   typing into the kart search filters live; Shift, symbols, Clear, Backspace and
   password masking work; the settings screen shows every comfort option Off.
+* Max graphics, about 1000 driven frames each on Black Forest, Volcano Island and Mines,
+  identical eye views: no one-frame brightness jumps, eyes within 3.5 levels of 255
+  (about 1 on average), no GL errors. With lopsided views: one single-frame step
+  in about 1000 frames on Black Forest and on Volcano Island, none on Mines.
+* Mirrors: left and right checked against a view turned straight back; Center only,
+  Center + side, Off, every update rate, and both the deferred and forward renderer.
 * GLES 3.0: every VR shader compiles and links on ANGLE. It has not been confirmed on an
   Adreno GPU.
 
-Needs a headset: feel of the wheel, comfort of every option, keyboard size and height,
+Needs a headset: that the flicker is gone for you, mirror placement and size, feel of the wheel, comfort of every option, keyboard size and height,
 pointer aim, controller bindings, haptics, the overlay layer on each runtime, chat in a
 real lobby, Quest/PICO performance, Linux runtime.

@@ -37,7 +37,7 @@ unsigned s_vao = 0;
 unsigned s_vbo = 0, s_ibo = 0;
 
 struct Prog { unsigned id = 0; };
-Prog s_quad, s_depth, s_mesh, s_vignette, s_2d, s_xr;
+Prog s_quad, s_depth, s_mesh, s_vignette, s_2d, s_xr, s_copy;
 
 /** Our own samplers: what STK last bound to a texture unit would otherwise
  *  decide how our textures are read. In particular OpenGL ES can not sample a
@@ -138,6 +138,28 @@ void main()
     if (u_use_tex == 2)
         t.rgb = vec3(1.0);    // only the image's shape, in our colour
     o_color = t * u_color;
+}
+)");
+
+    s_copy.id = compile(R"(
+out vec2 v_uv;
+void main()
+{
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    v_uv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)", R"(
+uniform sampler2D u_tex;
+uniform int u_tonemap;
+in vec2 v_uv;
+out vec4 o_color;
+void main()
+{
+    vec3 c = texture(u_tex, v_uv).rgb;
+    if (u_tonemap != 0)
+        c = (c * (6.9 * c + 0.5)) / (c * (5.2 * c + 1.7) + 0.06);
+    o_color = vec4(c, 1.0);
 }
 )");
 
@@ -514,8 +536,11 @@ void beginTarget(unsigned fbo, unsigned w, unsigned h, const float clear[4])
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    glClearColor(clear[0], clear[1], clear[2], clear[3]);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (clear)
+    {
+        glClearColor(clear[0], clear[1], clear[2], clear[3]);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
 }   // beginTarget
 
 // ----------------------------------------------------------------------------
@@ -554,6 +579,22 @@ void draw2D(const Vertex2D* v, unsigned count, unsigned texture,
     glDisableVertexAttribArray(1);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
 }   // draw2D
+
+// ----------------------------------------------------------------------------
+void drawCopy(unsigned texture, bool tonemap)
+{
+    ensureInit();
+    glUseProgram(s_copy.id);
+    glBindVertexArray(s_vao);
+    bindTexture(texture, s_linear);
+    glUniform1i(glGetUniformLocation(s_copy.id, "u_tex"), 0);
+    glUniform1i(glGetUniformLocation(s_copy.id, "u_tonemap"), tonemap ? 1 : 0);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_BLEND);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+}   // drawCopy
 
 // ----------------------------------------------------------------------------
 void drawXr(const float view_projection[16], const XrVertex* v, unsigned count,
@@ -625,6 +666,7 @@ void shutdown()
     glDeleteProgram(s_vignette.id);
     glDeleteProgram(s_2d.id);
     glDeleteProgram(s_xr.id);
+    glDeleteProgram(s_copy.id);
     glDeleteSamplers(1, &s_linear);
     glDeleteSamplers(1, &s_nearest);
     s_vao = 0;

@@ -14,6 +14,7 @@
 #ifdef ENABLE_OPENXR
 
 #include "vr/vr_manager.hpp"
+#include "utils/string_utils.hpp"
 #include "vr/vr_pointer.hpp"
 #include "graphics/irr_driver.hpp"
 
@@ -21,6 +22,7 @@
 #include "graphics/gl_headers.hpp"
 #include "utils/log.hpp"
 #include "vr/vr_gl.hpp"
+#include "vr/vr_gl_state.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -515,6 +517,12 @@ bool VRManager::beginFrame()
             m_views[i].xr_pose.orientation = { 0.0f, sinf(-yaw * 0.5f), 0.0f,
                                                cosf(yaw * 0.5f) };
             m_views[i].xr_fov = { -0.87f, 0.87f, 0.87f, -0.87f };
+            // a real headset's eyes are lopsided: wider to the outside and
+            // downwards
+            static const bool lopsided = getenv("STK_VR_SIM_FOV") != NULL;
+            if (lopsided)
+                m_views[i].xr_fov = { i == 0 ? -0.94f : -0.70f,
+                                      i == 0 ? 0.70f : 0.94f, 0.75f, -0.92f };
         }
         m_views_valid = true;
         m_head = m_views[0].pose;
@@ -580,8 +588,14 @@ bool VRManager::beginFrame()
 irr::core::matrix4 VRManager::getProjection(int eye, float zn, float zf) const
 {
     const XrFovf& f = m_views[eye].xr_fov;
-    const float tL = tanf(f.angleLeft), tR = tanf(f.angleRight);
-    const float tU = tanf(f.angleUp), tD = tanf(f.angleDown);
+    return getProjection(tanf(f.angleLeft), tanf(f.angleRight),
+                         tanf(f.angleUp), tanf(f.angleDown), zn, zf);
+}   // getProjection
+
+// ----------------------------------------------------------------------------
+irr::core::matrix4 VRManager::getProjection(float tL, float tR, float tU,
+                                            float tD, float zn, float zf)
+{
     irr::core::matrix4 m;
     float* M = m.pointer();
     for (int i = 0; i < 16; i++) M[i] = 0.0f;
@@ -674,6 +688,7 @@ bool VRManager::presentFlatGUI(unsigned width, unsigned height)
 {
     if (!m_frame_begun || !m_head_valid)
         return false;
+    GL::StateGuard guard;
     if (m_ui.width != width || m_ui.height != height)
     {
         destroySwapchain(m_ui);
@@ -951,6 +966,26 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     }
     composeSim(win_w, win_h);
+    // Developer check for brightness pulsing: the mean of each eye, every frame.
+    static const bool luma = getenv("STK_VR_SIM_LUMA") != NULL;
+    if (luma && compose_eyes && m_eyes_rendered)
+    {
+        float mean[NUM_EYES];
+        std::vector<unsigned char> px;
+        GL::StateGuard guard;
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            const unsigned w = m_eye[i].width, h = m_eye[i].height;
+            px.resize((size_t)w * h * 4);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, m_eye[i].fbos[0]);
+            glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+            double sum = 0.0;
+            for (size_t p = 0; p < px.size(); p += 4)
+                sum += px[p] * 0.21 + px[p + 1] * 0.72 + px[p + 2] * 0.07;
+            mean[i] = (float)(sum / (w * h));
+        }
+        Log::info("VRLuma", "%.2f %.2f", mean[0], mean[1]);
+    }
     // The shot counts frames that actually showed the stereo race view, so
     // it does not depend on how long the track took to load. With
     // STK_VR_SIM_SHOT_MENU set it also counts menu frames (the window then
@@ -962,6 +997,18 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
         m_sim_stereo_frames++;
     if (m_sim_shot_frame > 0 && m_sim_stereo_frames == m_sim_shot_frame)
         saveShot(win_w, win_h);
+    // STK_VR_SIM_SHOT_RANGE="first,last": every one of those frames, numbered
+    static const char* range = getenv("STK_VR_SIM_SHOT_RANGE");
+    int first = 0, last = -1;
+    if (range && sscanf(range, "%d,%d", &first, &last) == 2 &&
+        m_sim_stereo_frames >= first && m_sim_stereo_frames <= last)
+    {
+        const std::string base = m_sim_shot_path;
+        m_sim_shot_path = base + "." +
+            StringUtils::toString(m_sim_stereo_frames) + ".tga";
+        saveShot(win_w, win_h);
+        m_sim_shot_path = base;
+    }
 }   // presentSim
 
 // ----------------------------------------------------------------------------
@@ -975,6 +1022,7 @@ void VRManager::composeSim(unsigned win_w, unsigned win_h)
     if (!compose || !panels || !m_views_valid)
         return;
     const GLuint window = irr_driver->getDefaultFramebuffer();
+    GL::StateGuard guard;
     GL::beginOverlays();
     const int views = m_eyes_rendered ? 2 : 1;
     for (int i = 0; i < views; i++)

@@ -20,6 +20,7 @@
 
 #ifndef SERVER_ONLY
 
+#include <matrix4.h>
 #include "graphics/abstract_renderer.hpp"
 #include "graphics/draw_calls.hpp"
 #include "graphics/lighting_passes.hpp"
@@ -62,7 +63,13 @@ private:
     void uploadLightingData() const;
 
     void computeMatrixesAndCameras(scene::ICameraSceneNode * const camnode,
-                                   unsigned int width, unsigned int height);
+                                   unsigned int width, unsigned int height,
+                                   bool shadows = true);
+
+    // VR: what the pass being drawn may leave out (all false otherwise)
+    bool m_keep_shadow_maps = false;    // drawn already this frame
+    bool m_keep_lights = false;         // light list and fade already updated
+    bool m_mirror_pass = false;         // lightweight rear view
     
     void resetShadowCamNodes(){m_shadow_matrices.resetShadowCamNodes();}
     
@@ -86,6 +93,16 @@ private:
     void renderShadows();
 #ifdef ENABLE_OPENXR
     bool renderVR(float dt, bool is_loading);
+    // last frame's view of each eye, for the boost's motion blur
+    irr::core::matrix4 m_eye_prev_pv[2];
+public:
+    /** A rear view mirror: the scene without shadows, ambient occlusion,
+     *  glow or any post processing, into `rtts` (FBO_COLORS, still linear
+     *  light with deferred rendering). Touches nothing the eyes keep from
+     *  frame to frame. */
+    void renderMirrorView(irr::scene::ICameraSceneNode* camera, RTT* rtts,
+                          float dt);
+private:
 #endif
 
 public:

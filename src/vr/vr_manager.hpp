@@ -211,6 +211,10 @@ public:
     /** Builds an Irrlicht (left handed, D3D style depth) asymmetric
      *  projection matrix from the eye's field of view. */
     irr::core::matrix4 getProjection(int eye, float znear, float zfar) const;
+    /** The same from the tangents of the four half angles. */
+    static irr::core::matrix4 getProjection(float left, float right, float up,
+                                            float down, float znear,
+                                            float zfar);
 
     // ---- GUI quads ------------------------------------------------------
     /** Copies the current default framebuffer (the 2D GUI STK just drew)

@@ -49,6 +49,10 @@ private:
     video::ITexture* m_areamap;
 
 public:
+    /** One eye of a stereo picture: no screen centred darkening, which would
+     *  differ between the eyes. */
+    bool m_stereo_eye = false;
+
                  PostProcessing();
 
     void         reset();

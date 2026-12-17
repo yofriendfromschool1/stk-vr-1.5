@@ -1265,7 +1265,7 @@ FrameBuffer *PostProcessing::render(scene::ICameraSceneNode * const camnode,
 
         out_fbo = &rtts->getFBO(FBO_RGBA_1);
         ToneMapShader::getInstance()->render(*out_fbo, in_fbo->getRTT()[0],
-                                             isRace ? 1.0f : 0.0f);
+                                             isRace && !m_stereo_eye ? 1.0f : 0.0f);
         in_fbo = &rtts->getFBO(FBO_RGBA_2);
         PROFILER_POP_CPU_MARKER();
     }
