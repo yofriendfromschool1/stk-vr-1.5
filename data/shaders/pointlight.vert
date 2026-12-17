@@ -65,6 +65,14 @@ vec4 ComputeClipRegion(vec3 lightPosView, float lightRadius)
         vec2 clipX = UpdateClipRegion(lightPosView.x, lightPosView.z, lightRadius, u_projection_matrix[0][0]);
         vec2 clipY = UpdateClipRegion(lightPosView.y, lightPosView.z, lightRadius, u_projection_matrix[1][1]);
 
+        // off centre views (VR eyes): move the real bounds, keep the edges
+        // of the screen where they are
+        vec2 off = vec2(u_projection_matrix[2][0], u_projection_matrix[2][1]);
+        if (clipX.x > -1.) clipX.x += off.x;
+        if (clipX.y < 1.) clipX.y += off.x;
+        if (clipY.x > -1.) clipY.x += off.y;
+        if (clipY.y < 1.) clipY.y += off.y;
+
         return vec4(clipX, clipY);
     }
 

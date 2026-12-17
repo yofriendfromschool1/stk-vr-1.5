@@ -15,9 +15,9 @@ const float invSamples = 0.25; // 1. / SAMPLES
 
 vec3 getXcYcZc(int x, int y, float zC)
 {
-    // We use perspective symetric projection matrix hence P(0,2) = P(1, 2) = 0
-    float xC= (2. * (float(x)) / u_screen.x - 1.) * zC / u_projection_matrix[0][0];
-    float yC= (2. * (float(y)) / u_screen.y - 1.) * zC / u_projection_matrix[1][1];
+    // P(0,2) and P(1,2) are zero unless the view is off centre (VR eyes)
+    float xC= (2. * (float(x)) / u_screen.x - 1. - u_projection_matrix[2][0]) * zC / u_projection_matrix[0][0];
+    float yC= (2. * (float(y)) / u_screen.y - 1. - u_projection_matrix[2][1]) * zC / u_projection_matrix[1][1];
     return vec3(xC, yC, zC);
 }
 

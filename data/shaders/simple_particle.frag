@@ -20,6 +20,12 @@ void main(void)
     float alpha = clamp((EnvPos.z - FragmentPos.z) * 0.3, 0., 1.);
     // TODO remove this later if possible when implementing GE
     alpha = mix(alpha, texture(tex, tc).a, billboard);
+
+    // A headset sees much closer than the flat camera's 1 m near plane: a
+    // dust puff at arm's length filled one whole eye and was gone a frame
+    // later. Fade those out (only for cameras with a near plane under 0.5 m).
+    if (u_inverse_projection_matrix[3][3] > 2.0)
+        alpha *= smoothstep(0.5, 2.0, FragmentPos.z);
 #else
     float alpha = 1.0;
 #endif
