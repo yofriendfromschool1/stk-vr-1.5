@@ -40,6 +40,8 @@ void resetViewport(unsigned w, unsigned h);
     bool begin(Camera* camera, float dt);
     /** A menu/dialog is up (pause, results ...): shown on the GUI quad. */
     bool isMenuVisible();
+/** The "reduce effects" comfort option: no boost blur in the eyes. */
+bool reduceEffects();
     /** Draws STK's race HUD (and the global race GUI) into the cockpit HUD
      *  texture instead of the window. Returns false if the HUD is off. */
     bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt);

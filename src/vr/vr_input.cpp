@@ -26,6 +26,7 @@
 #include "karts/controller/kart_control.hpp"
 #include "utils/log.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_pointer.hpp"
 #include "vr/vr_ui_quad.hpp"
 #include "vr/vr_wheel.hpp"
 
@@ -33,6 +34,7 @@
 #include <ICursorControl.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -61,8 +63,6 @@ struct VRInput::XrState
     XrPath hand_path[NUM_HANDS] = { XR_NULL_PATH, XR_NULL_PATH };
     XrSpace grip_space[NUM_HANDS] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
     XrSpace aim_space[NUM_HANDS] = { XR_NULL_HANDLE, XR_NULL_HANDLE };
-    XrPosef aim_pose_xr[NUM_HANDS];
-    bool aim_valid[NUM_HANDS] = { false, false };
 
     // optional hand tracking
     bool hand_tracking = false;
@@ -264,6 +264,9 @@ void VRInput::registerGamePad()
     // A freshly created config has no axes; GamePadDevice would reject all
     // axis events otherwise.
     config->setNumberOfAxis(2);
+    // STK ignores an eighth of the travel by default. The wheel and the stick
+    // apply their own dead zones, so only exact zero is "released" here.
+    config->setDeadzone(1);
     GamePadDevice* device = new GamePadDevice(m_gamepad_id,
         "OpenXR VR Controllers", 2 /* steer, throttle */, 8 /* buttons */, config);
     dm->addGamepad(device);
@@ -419,12 +422,12 @@ void VRInput::syncXr(float dt)
             hs.tracked = true;
         }
         XrSpaceLocation aloc = { XR_TYPE_SPACE_LOCATION };
-        m_xr->aim_valid[h] = XR_SUCCEEDED(xrLocateSpace(m_xr->aim_space[h],
+        m_aim_valid[h] = XR_SUCCEEDED(xrLocateSpace(m_xr->aim_space[h],
             vr->getLocalSpace(), vr->getDisplayTime(), &aloc)) &&
             (aloc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) &&
             (aloc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT);
-        if (m_xr->aim_valid[h])
-            m_xr->aim_pose_xr[h] = aloc.pose;
+        if (m_aim_valid[h])
+            m_aim[h] = aloc.pose;
 
         // finger curl: from capacitive controls (thumb / index) and grip
         const float grip = hs.grip;
@@ -524,6 +527,13 @@ void VRInput::updateSim(float dt)
         m_buttons[s] = Buttons();
         m_buttons[s].squeeze = h.grip;
     }
+    // Pointing at menus and typing on the VR keyboard (VRPointer::simInput).
+    m_aim_valid[HAND_LEFT] = false;
+    float sim_trigger = 0.0f;
+    m_aim_valid[HAND_RIGHT] = VRPointer::get() &&
+        VRPointer::get()->simInput(m_aim[HAND_RIGHT], sim_trigger);
+    if (m_aim_valid[HAND_RIGHT])
+        m_buttons[HAND_RIGHT].trigger = sim_trigger;
     // They go through the very same virtual gamepad as real controllers.
     if (getenv("STK_VR_SIM_DRIVE"))
         m_buttons[HAND_RIGHT].trigger = 1.0f;
@@ -545,6 +555,29 @@ void VRInput::updateSim(float dt)
         }
     }
 }   // updateSim
+
+// ----------------------------------------------------------------------------
+float VRInput::stickSteer() const
+{
+    // radial dead zone: a worn stick resting off centre must not steer
+    const float x = m_buttons[HAND_LEFT].stick_x;
+    const float y = m_buttons[HAND_LEFT].stick_y;
+    const float len = std::sqrt(x * x + y * y);
+    if (len < STICK_DEADZONE)
+        return 0.0f;
+    const float out = std::min(1.0f, (len - STICK_DEADZONE) /
+                                     (1.0f - STICK_DEADZONE));
+    return x / len * out;
+}   // stickSteer
+
+// ----------------------------------------------------------------------------
+bool VRInput::aimPose(int hand, XrPosef& out) const
+{
+    if (!m_aim_valid[hand])
+        return false;
+    out = m_aim[hand];
+    return true;
+}   // aimPose
 
 // ----------------------------------------------------------------------------
 void VRInput::inject(float dt)
@@ -583,23 +616,32 @@ void VRInput::inject(float dt)
         dispatchAxis(1, (int)(-ny * Input::MAX_VALUE * 0.9f));
         for (int i = 0; i < 6; i++)
             dispatchButton(i, false);
-        dispatchButton(6, R.primary || R.trigger > 0.8f);
+        // the trigger of a hand pointing at a panel is a click there, not
+        // "select the focused widget" as well
+        const bool on_panel = VRPointer::get() &&
+                              VRPointer::get()->isOverPanel(HAND_RIGHT);
+        dispatchButton(6, R.primary || (R.trigger > 0.8f && !on_panel));
         dispatchButton(7, R.secondary || L.secondary);
         m_look_back_button = false;
         m_rear_fire_armed = false;
+        // STK forgets the held controls when it unpauses: send them again
+        m_resend = 45;
         return;
+    }
+    if (m_resend > 0)
+    {
+        m_resend--;
+        m_last_axis[0] = m_last_axis[1] = INT_MIN;
     }
     dispatchButton(6, false);
     dispatchButton(7, false);
 
     // ---- steering --------------------------------------------------------
-    // Both sources use "positive = right"; the wheel wins while it is held
-    // or still turned, the left thumbstick steers otherwise.
-    float steer = std::fabs(L.stick_x) > 0.12f ? L.stick_x : 0.0f;
+    // Positive = right. One source per steering mode: in wheel mode the
+    // thumbstick takes no part, in joystick mode the hands don't.
     VRWheel* wheel = VRWheel::get();
-    if (wheel_mode && wheel &&
-        (wheel->isAnyHandGrabbing() || std::fabs(wheel->getSteer()) > 0.02f))
-        steer = wheel->getSteer();
+    const float steer = !wheel_mode ? stickSteer() :
+                        (wheel ? wheel->getSteer() : 0.0f);
     dispatchAxis(0, (int)(std::max(-1.0f, std::min(1.0f, steer)) * (Input::MAX_VALUE - 1)));
 
     // accelerate (right trigger) / brake (left trigger); one shared axis:
@@ -628,75 +670,6 @@ void VRInput::inject(float dt)
     dispatchButton(4, m_look_back_button || m_rear_fire_armed);
 }   // inject
 
-// ----------------------------------------------------------------------------
-static vector3df rotateByQuat(const XrQuaternionf& q, const vector3df& v)
-{
-    const float tx = 2.0f * (q.y * v.Z - q.z * v.Y);
-    const float ty = 2.0f * (q.z * v.X - q.x * v.Z);
-    const float tz = 2.0f * (q.x * v.Y - q.y * v.X);
-    return vector3df(v.X + q.w * tx + (q.y * tz - q.z * ty),
-                     v.Y + q.w * ty + (q.z * tx - q.x * tz),
-                     v.Z + q.w * tz + (q.x * ty - q.y * tx));
-}
-
-/** Laser pointer: the right (else left) controller ray against the GUI quad
- *  becomes mouse motion/clicks for STK's unmodified menus. */
-void VRInput::updatePointer(float dt)
-{
-    VRManager* vr = VRManager::get();
-    if (!m_xr || !UIQuad::isMenuVisible())
-    {
-        m_pointer_down = false;
-        return;
-    }
-    XrPosef quad;
-    float qw = 0, qh = 0;
-    if (!vr->getGUIQuad(quad, qw, qh))
-        return;
-    int hand = m_xr->aim_valid[HAND_RIGHT] ? HAND_RIGHT : HAND_LEFT;
-    if (!m_xr->aim_valid[hand])
-        return;
-    const XrPosef& aim = m_xr->aim_pose_xr[hand];
-    const vector3df o(aim.position.x, aim.position.y, aim.position.z);
-    const vector3df d = rotateByQuat(aim.orientation, vector3df(0, 0, -1));
-    const vector3df n = rotateByQuat(quad.orientation, vector3df(0, 0, 1));
-    const vector3df p0(quad.position.x, quad.position.y, quad.position.z);
-    const float denom = d.dotProduct(n);
-    if (std::fabs(denom) < 1e-4f)
-        return;
-    const float t = (p0 - o).dotProduct(n) / denom;
-    if (t < 0.0f)
-        return;
-    const vector3df hit = o + d * t - p0;
-    const float u = hit.dotProduct(rotateByQuat(quad.orientation, vector3df(1, 0, 0))) / qw + 0.5f;
-    const float v = hit.dotProduct(rotateByQuat(quad.orientation, vector3df(0, 1, 0))) / qh + 0.5f;
-    if (u < 0.0f || u > 1.0f || v < 0.0f || v > 1.0f)
-        return;
-    const irr::core::dimension2du size = irr_driver->getActualScreenSize();
-    const int px = (int)(u * size.Width), py = (int)((1.0f - v) * size.Height);
-
-    irr::IrrlichtDevice* dev = irr_driver->getDevice();
-    if (!dev)
-        return;
-    dev->getCursorControl()->setPosition(px, py);
-    const bool down = m_buttons[hand].trigger > 0.7f;
-    irr::SEvent ev;
-    memset(&ev, 0, sizeof(ev));
-    ev.EventType = irr::EET_MOUSE_INPUT_EVENT;
-    ev.MouseInput.X = px;
-    ev.MouseInput.Y = py;
-    ev.MouseInput.ButtonStates = down ? irr::EMBSM_LEFT : 0;
-    ev.MouseInput.Event = irr::EMIE_MOUSE_MOVED;
-    dev->postEventFromUser(ev);
-    if (down != m_pointer_down)
-    {
-        ev.MouseInput.Event = down ? irr::EMIE_LMOUSE_PRESSED_DOWN
-                                   : irr::EMIE_LMOUSE_LEFT_UP;
-        dev->postEventFromUser(ev);
-        m_pointer_down = down;
-        applyHaptic(hand, 0.25f, 0.03f);
-    }
-}   // updatePointer
 
 // ----------------------------------------------------------------------------
 void VRInput::update(float dt)
@@ -711,7 +684,8 @@ void VRInput::update(float dt)
     else
         syncXr(dt);
     inject(dt);
-    updatePointer(dt);
+    if (VRPointer::get())
+        VRPointer::get()->update(dt);
 
     // Developer trace of what the *game* sees (read only), once a second.
     static const bool trace = getenv("STK_VR_DEBUG_INPUT") != NULL;

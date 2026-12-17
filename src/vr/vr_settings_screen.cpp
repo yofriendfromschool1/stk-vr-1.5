@@ -120,6 +120,16 @@ const std::vector<Row>& rows()
         0.0f, 100.0f, 5.0f, "%", 0.01f));
     r.push_back(enumRow("vr_vignette", UserConfigParams::m_vr_vignette,
         { L"Off", L"Low", L"Medium", L"High" }));
+    r.push_back(enumRow("vr_horizon_lock", UserConfigParams::m_vr_horizon_lock,
+        { L"Off", L"Half", L"Full" }));
+    r.push_back(enumRow("vr_pitch_stab", UserConfigParams::m_vr_pitch_stab,
+        { L"Off", L"50%", L"100%" }));
+    r.push_back(enumRow("vr_damping", UserConfigParams::m_vr_damping,
+        { L"Off", L"Low", L"Medium", L"High" }));
+    r.push_back(boolRow("vr_fade", UserConfigParams::m_vr_fade));
+    r.push_back(boolRow("vr_spin_limit", UserConfigParams::m_vr_spin_limit));
+    r.push_back(boolRow("vr_shake_fx", UserConfigParams::m_vr_shake_fx));
+    r.push_back(boolRow("vr_reference", UserConfigParams::m_vr_reference));
     r.push_back(floatRow("vr_haptics", UserConfigParams::m_vr_haptics,
         0.0f, 150.0f, 10.0f, "%", 0.01f));
     r.push_back(enumRow("vr_bumps", UserConfigParams::m_vr_bumps,
@@ -147,7 +157,7 @@ const std::vector<Row>& rows()
     r.push_back(floatRow("vr_mirror_tilt", UserConfigParams::m_vr_mirror_tilt,
         -20.0f, 20.0f, 2.0f, " deg"));
     r.push_back(enumRow("vr_hud_mode", UserConfigParams::m_vr_hud_mode,
-        { L"3D dashboard", L"Floating stereo", L"Off" }));
+        { L"Dashboard", L"Floating", L"Off" }));
     r.push_back(floatRow("vr_hud_scale", UserConfigParams::m_vr_hud_scale,
         50.0f, 200.0f, 10.0f, "%", 0.01f));
     r.push_back(floatRow("vr_hud_height", UserConfigParams::m_vr_hud_height,

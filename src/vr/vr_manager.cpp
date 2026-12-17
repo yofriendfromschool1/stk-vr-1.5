@@ -14,6 +14,8 @@
 #ifdef ENABLE_OPENXR
 
 #include "vr/vr_manager.hpp"
+#include "vr/vr_pointer.hpp"
+#include "graphics/irr_driver.hpp"
 
 #include "config/user_config.hpp"
 #include "graphics/gl_headers.hpp"
@@ -82,6 +84,9 @@ VRManager::~VRManager()
         destroySwapchain(m_eye[i]);
     destroySwapchain(m_ui);
     destroySwapchain(m_hud);
+    destroySwapchain(m_kb);
+    for (int i = 0; i < NUM_EYES; i++)
+        destroySwapchain(m_overlay[i]);
     if (m_sim)
         return;
     if (m_view_space) xrDestroySpace(m_view_space);
@@ -466,6 +471,8 @@ void VRManager::pollEvents()
         if (ev.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)
             handleStateChange(
                 *(const XrEventDataSessionStateChanged*)&ev);
+        else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING)
+            m_recenter_count++;     // the runtime moved the play space
         else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)
             m_exit_requested = true;
         ev = { XR_TYPE_EVENT_DATA_BUFFER };
@@ -481,6 +488,7 @@ bool VRManager::beginFrame()
     m_eyes_rendered = false;
     m_ui_ready = false;
     m_hud_ready = false;
+    m_kb_ready = m_overlay_ready[0] = m_overlay_ready[1] = false;
     if (!m_session_running)
         return false;
 
@@ -503,6 +511,9 @@ bool VRManager::beginFrame()
             p.pos = irr::core::vector3df(0, 1.2f, 0) +
                 p.right * (i == 0 ? -0.032f : 0.032f);
             m_views[i].pose = p;
+            m_views[i].xr_pose.position = { p.pos.X, p.pos.Y, -p.pos.Z };
+            m_views[i].xr_pose.orientation = { 0.0f, sinf(-yaw * 0.5f), 0.0f,
+                                               cosf(yaw * 0.5f) };
             m_views[i].xr_fov = { -0.87f, 0.87f, 0.87f, -0.87f };
         }
         m_views_valid = true;
@@ -514,6 +525,7 @@ bool VRManager::beginFrame()
             m_recenter_pos = m_head.pos;
             m_recenter_yaw = 0.0f;
             m_recenter_pending = false;
+            m_recenter_count++;
             m_ui_placed = false;
         }
         return true;
@@ -558,6 +570,7 @@ bool VRManager::beginFrame()
         m_recenter_pos = m_head.pos;
         m_recenter_yaw = atan2f(m_head.fwd.X, m_head.fwd.Z);
         m_recenter_pending = false;
+        m_recenter_count++;
         m_ui_placed = false;
     }
     return m_frame_state.shouldRender != XR_FALSE;
@@ -740,6 +753,65 @@ void VRManager::placeHUDQuad(const XrPosef& pose, float w, float h,
 }   // placeHUDQuad
 
 // ----------------------------------------------------------------------------
+bool VRManager::beginKeyboard(unsigned width, unsigned height, unsigned& fbo)
+{
+    if (!m_frame_begun)
+        return false;
+    if (m_kb.width != width || m_kb.height != height)
+    {
+        destroySwapchain(m_kb);
+        if (!createSwapchain(m_kb, width, height, false, "keyboard"))
+            return false;
+    }
+    return acquire(m_kb, fbo);
+}   // beginKeyboard
+
+void VRManager::endKeyboard(const Xr::Panel& panel)
+{
+    release(m_kb);
+    m_kb_panel = panel;
+    m_kb_ready = true;
+}   // endKeyboard
+
+// ----------------------------------------------------------------------------
+bool VRManager::beginOverlay(int eye, unsigned& fbo, unsigned& width,
+                             unsigned& height, XrPosef& pose, XrFovf& fov)
+{
+    if (!m_frame_begun || !m_views_valid)
+        return false;
+    // thin lines and a dot: three quarters of the eye resolution is enough
+    const unsigned w = m_eye[eye].width * 3 / 4;
+    const unsigned h = m_eye[eye].height * 3 / 4;
+    Swapchain& sc = m_overlay[eye];
+    if (sc.width != w || sc.height != h)
+    {
+        destroySwapchain(sc);
+        if (!createSwapchain(sc, w, h, false, "pointer"))
+            return false;
+    }
+    if (!acquire(sc, fbo))
+        return false;
+    width = w;
+    height = h;
+    pose = m_overlay_pose[eye] = m_views[eye].xr_pose;
+    fov = m_overlay_fov[eye] = m_views[eye].xr_fov;
+    return true;
+}   // beginOverlay
+
+void VRManager::endOverlay(int eye)
+{
+    release(m_overlay[eye]);
+    m_overlay_ready[eye] = true;
+}   // endOverlay
+
+// ----------------------------------------------------------------------------
+irr::core::vector3df VRManager::getViewerPosition() const
+{
+    return (Xr::vec(m_views[0].xr_pose.position) +
+            Xr::vec(m_views[1].xr_pose.position)) * 0.5f;
+}   // getViewerPosition
+
+// ----------------------------------------------------------------------------
 void VRManager::endFrame()
 {
     if (!m_frame_begun)
@@ -795,6 +867,41 @@ void VRManager::endFrame()
         layers.push_back((XrCompositionLayerBaseHeader*)&hud);
     }
 
+    // the keyboard hangs in front of the menu, the pointers over everything
+    XrCompositionLayerQuad kb = { XR_TYPE_COMPOSITION_LAYER_QUAD };
+    if (m_frame_state.shouldRender && m_kb_ready)
+    {
+        kb.space = m_local_space;
+        kb.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        kb.subImage.swapchain = m_kb.handle;
+        kb.subImage.imageRect.extent = { (int32_t)m_kb.width,
+                                         (int32_t)m_kb.height };
+        kb.pose = m_kb_panel.pose;
+        kb.size = { m_kb_panel.width, m_kb_panel.height };
+        layers.push_back((XrCompositionLayerBaseHeader*)&kb);
+    }
+    XrCompositionLayerProjectionView oviews[NUM_EYES];
+    XrCompositionLayerProjection over =
+        { XR_TYPE_COMPOSITION_LAYER_PROJECTION };
+    if (m_frame_state.shouldRender && m_overlay_ready[0] && m_overlay_ready[1])
+    {
+        for (int i = 0; i < NUM_EYES; i++)
+        {
+            oviews[i] = { XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW };
+            oviews[i].pose = m_overlay_pose[i];
+            oviews[i].fov = m_overlay_fov[i];
+            oviews[i].subImage.swapchain = m_overlay[i].handle;
+            oviews[i].subImage.imageRect.extent =
+                { (int32_t)m_overlay[i].width, (int32_t)m_overlay[i].height };
+        }
+        over.layerFlags =
+            XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        over.space = m_local_space;
+        over.viewCount = NUM_EYES;
+        over.views = oviews;
+        layers.push_back((XrCompositionLayerBaseHeader*)&over);
+    }
+
     XrFrameEndInfo ei = { XR_TYPE_FRAME_END_INFO };
     ei.displayTime = m_frame_state.predictedDisplayTime;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -843,6 +950,7 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
         }
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     }
+    composeSim(win_w, win_h);
     // The shot counts frames that actually showed the stereo race view, so
     // it does not depend on how long the track took to load. With
     // STK_VR_SIM_SHOT_MENU set it also counts menu frames (the window then
@@ -855,6 +963,69 @@ void VRManager::presentSim(unsigned win_w, unsigned win_h,
     if (m_sim_shot_frame > 0 && m_sim_stereo_frames == m_sim_shot_frame)
         saveShot(win_w, win_h);
 }   // presentSim
+
+// ----------------------------------------------------------------------------
+/** With STK_VR_SIM_COMPOSE set, the window shows the layers as a headset
+ *  would: menu panel, keyboard and pointers over the eye views (or, in menus,
+ *  over an empty room, as one wide view from between the eyes). */
+void VRManager::composeSim(unsigned win_w, unsigned win_h)
+{
+    static const bool compose = getenv("STK_VR_SIM_COMPOSE") != NULL;
+    const bool panels = m_ui_ready || m_kb_ready;
+    if (!compose || !panels || !m_views_valid)
+        return;
+    const GLuint window = irr_driver->getDefaultFramebuffer();
+    GL::beginOverlays();
+    const int views = m_eyes_rendered ? 2 : 1;
+    for (int i = 0; i < views; i++)
+    {
+        XrPosef pose = m_views[i].xr_pose;
+        XrFovf fov = m_views[i].xr_fov;
+        const int w = win_w / views;
+        glBindFramebuffer(GL_FRAMEBUFFER, window);
+        glViewport(i * w, 0, w, win_h);
+        if (views == 1)
+        {
+            const irr::core::vector3df p = getViewerPosition();
+            pose.position = { p.X, p.Y, p.Z };
+            fov.angleUp = 0.45f;            // close enough to read the panels
+            fov.angleDown = -0.78f;
+            const float half = atanf(0.5f * (tanf(fov.angleUp) -
+                             tanf(fov.angleDown)) * w / (float)win_h);
+            fov.angleLeft = -half;
+            fov.angleRight = half;
+            glDisable(GL_SCISSOR_TEST);
+            glClearColor(0.10f, 0.11f, 0.13f, 1.0f);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        float vp[16];
+        Xr::viewProjection(pose, fov, vp);
+        auto panel = [&](const Xr::Panel& p, unsigned texture)
+        {
+            auto v = [&](float u, float t) -> GL::XrVertex
+            {
+                const irr::core::vector3df c = p.at(u, t);
+                return { c.X, c.Y, c.Z, 1, 1, 1, 1, u, t };
+            };
+            const GL::XrVertex q[6] = { v(0, 0), v(1, 0), v(1, 1),
+                                        v(0, 0), v(1, 1), v(0, 1) };
+            GL::drawXr(vp, q, 6, texture, GL::XR_IMAGE);
+        };
+        Xr::Panel ui;
+        ui.pose = m_ui_pose;
+        ui.width = m_ui_width_m;
+        ui.height = m_ui_height_m;
+        if (m_ui_ready)
+            panel(ui, getUITexture());
+        if (m_kb_ready)
+            panel(m_kb_panel, m_kb.images[0]);
+        if (VRPointer::get())
+            VRPointer::get()->draw(vp, Xr::vec(pose.position));
+    }
+    GL::restoreState();
+    glBindFramebuffer(GL_FRAMEBUFFER, window);
+    GL::resetViewport(win_w, win_h);
+}   // composeSim
 
 // ----------------------------------------------------------------------------
 void VRManager::saveShot(unsigned w, unsigned h)

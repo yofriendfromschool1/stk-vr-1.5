@@ -25,6 +25,8 @@
 #include <string>
 #include <vector>
 
+#include "vr/vr_xrmath.hpp"
+
 namespace VR
 {
 /** A rigid pose expressed in STK's (Irrlicht, left handed, +Z forward) basis.
@@ -93,6 +95,14 @@ private:
     Swapchain m_eye[NUM_EYES];
     Swapchain m_ui;         // flat GUI (menus, pause, results ...)
     Swapchain m_hud;        // floating HUD (race, "Floating Stereo" mode)
+    Swapchain m_kb;                  // the VR keyboard panel
+    Swapchain m_overlay[NUM_EYES];   // laser pointers, above all panels
+    bool m_kb_ready = false;
+    bool m_overlay_ready[NUM_EYES] = { false, false };
+    Xr::Panel m_kb_panel;
+    XrPosef m_overlay_pose[NUM_EYES];
+    XrFovf m_overlay_fov[NUM_EYES];
+    void composeSim(unsigned win_w, unsigned win_h);
 
     // Per-frame state
     XrFrameState m_frame_state = { XR_TYPE_FRAME_STATE };
@@ -122,6 +132,7 @@ private:
     bool m_hud_ready = false;
     bool m_ui_placed = false;
     bool m_dock = false, m_docked = false;
+    unsigned m_recenter_count = 0;
     irr::core::vector3df m_dock_offset;
     float m_dock_width = 0.8f;
     XrPosef m_ui_pose;
@@ -213,12 +224,25 @@ public:
     void placeHUDQuad(const XrPosef& relative_to_head_space, float w, float h,
                       float opacity);
     void hideGUI() { m_ui_ready = false; }
+    // ---- keyboard panel and pointer overlay ------------------------------
+    bool beginKeyboard(unsigned width, unsigned height, unsigned& fbo);
+    /** Releases the image and shows it at `panel` this frame. */
+    void endKeyboard(const Xr::Panel& panel);
+    /** A transparent full view per eye, composited over every other layer. */
+    bool beginOverlay(int eye, unsigned& fbo, unsigned& width,
+                      unsigned& height, XrPosef& pose, XrFovf& fov);
+    void endOverlay(int eye);
+    /** Between the eyes, in OpenXR local space. */
+    irr::core::vector3df getViewerPosition() const;
     /** While a race is in view, menus sit on a screen in the dashboard
      *  instead of floating: `offset` from the driver's eye (m, seat space:
      *  right, up, forward). */
     void setUIDock(bool docked, const irr::core::vector3df& offset,
                    float width)
     { m_dock = docked; m_dock_offset = offset; m_dock_width = width; }
+    /** Counts applied recentres (ours or the runtime's): positions measured
+     *  before one can't be compared with positions after it. */
+    unsigned getRecenterCount() const { return m_recenter_count; }
     /** The last menu picture (used by the headset simulation). */
     unsigned getUITexture() const
     { return m_ui.images.empty() ? 0 : m_ui.images[m_ui.acquired]; }

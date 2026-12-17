@@ -34,11 +34,15 @@ namespace Tuning
      *  karts without a visual steering wheel. */
     const float WHEEL_DOWN         = 0.30f;
     const float WHEEL_FWD          = 0.42f;
-    /** Grip squeeze thresholds for grabbing / releasing. */
-    const float GRAB_ON            = 0.65f;
-    const float GRAB_OFF           = 0.35f;
+    /** Grip squeeze thresholds for grabbing / releasing, and how long the
+     *  grip has to stay released (s) before the hand counts as off. */
+    const float GRAB_ON            = 0.72f;
+    const float GRAB_OFF           = 0.42f;
+    const float RELEASE_DELAY      = 0.08f;
+    /** A hand closer to the hub than this (m) has no usable angle. */
+    const float WHEEL_MIN_RADIUS   = 0.04f;
     /** Self centring speed of the released wheel (degrees / second). */
-    const float WHEEL_RETURN_SPEED = 360.0f;
+    const float WHEEL_RETURN_SPEED = 90.0f;
     /** A detent tick every this many degrees of wheel rotation. */
     const float WHEEL_TICK_DEG     = 30.0f;
     /** Horn pad in the middle of the wheel: radius and half depth (m), and
@@ -53,25 +57,31 @@ namespace Tuning
 /** Virtual steering wheel and the haptic feedback generator. In "Physical
  *  Hand Steering" mode the wheel can be grabbed with one or both hands (grip)
  *  and turned; the angle becomes STK's normal analog steer value, so what
- *  reaches the network is identical to a gamepad stick. Client side only. */
+ *  reaches the network is identical to a gamepad stick. Client side only.
+ *  All hand geometry is in the fixed wheel mount frame (kart-local), never in
+ *  anything that rotates with the wheel or moves with the kart. */
 class VRWheel
 {
 private:
     bool m_valid = false;
-    // Everything below is in cockpit (kart-local) space: right, up, forward.
+    // The mount, in cockpit (kart-local) space: right, up, forward.
     irr::core::vector3df m_center, m_normal, m_right, m_up, m_anchor;
     float m_radius = Tuning::WHEEL_RADIUS;
+    float m_scale = 1.0f;                  // rig scale the mount was made with
     float m_horn_radius = Tuning::HORN_RADIUS;
     bool m_has_kart_wheel = false;
-    bool m_grabbed[NUM_HANDS] = { false, false };
+    WheelTrack m_track;
     bool m_in_horn[NUM_HANDS] = { true, true };   // no honk on first sight
     float m_horn_wait = 0.0f;
-    WheelTrack m_track;
     float m_angle = 0.0f;          // degrees, clockwise = right turn
     float m_steer = 0.0f;          // output, -1..1, positive = right
     float m_last_tick_angle = 0.0f;
     float m_boost_prev = 0.0f;
     float m_haptic_clock = 0.0f;
+    // what the current anchor depends on
+    const void* m_for_kart = NULL;
+    unsigned m_for_recenter = 0;
+    int m_for_mode = -1;
 
     static VRWheel* s_instance;
     void updateHorn(float dt, const AbstractKart* kart);
@@ -84,10 +94,30 @@ public:
 
     /** Once per frame, after the cockpit and controllers were updated. */
     void update(float dt, const AbstractKart* kart);
+
+    // ---- the solver, also driven by selfTest() ------------------------
+    /** Places the wheel: `centre` and the driver's `eye` in kart-local
+     *  space; the disc faces the eye. Returns true if it moved, which drops
+     *  the hands' anchor. */
+    bool setMount(const irr::core::vector3df& centre,
+                  const irr::core::vector3df& eye, float radius, float scale);
+    /** A kart-local hand position in the mount's disc plane. */
+    WheelTrack::Hand projectHand(const irr::core::vector3df& local,
+                                 bool tracked, float grip) const;
+    /** One frame of grabbing and turning; updates angle and steer. Returns
+     *  WheelTrack::Event flags. */
+    int solve(const WheelTrack::Hand hand[NUM_HANDS], float dt, float lock,
+              float sensitivity, float deadzone);
+    /** Drops the anchor and centres the wheel. */
+    void release(const char* why);
+    /** Regression test of the return to centre; logs every case. */
+    static bool selfTest();
+
     /** Steering in [-1, 1], positive turns right. */
     float getSteer() const { return m_steer; }
-    bool isGrabbed(int hand) const { return m_grabbed[hand]; }
-    bool isAnyHandGrabbing() const { return m_grabbed[0] || m_grabbed[1]; }
+    bool isGrabbed(int hand) const { return m_track.isHeld(hand); }
+    bool isAnyHandGrabbing() const { return m_track.hands() != WheelTrack::NONE; }
+    /** The angle the visible wheel is to show (degrees, clockwise). */
     float getAngleDeg() const { return m_angle; }
     /** Wheel centre in cockpit (kart local) space. */
     const irr::core::vector3df& getCenter() const { return m_center; }

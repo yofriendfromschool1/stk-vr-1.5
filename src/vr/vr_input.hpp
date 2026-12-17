@@ -75,7 +75,10 @@ private:
     bool m_look_back_button = false;    // dedicated button: flips the camera
     bool m_rear_fire_armed = false;     // head turned back: rear shots armed
     float m_recenter_hold = 0.0f;
-    bool m_pointer_down = false;
+    int m_resend = 0;             // frames to re-send the axes after a menu
+    bool m_aim_valid[NUM_HANDS] = { false, false };
+    XrPosef m_aim[NUM_HANDS];
+    static constexpr float STICK_DEADZONE = 0.15f;
 
     void createXr();
     void destroyXr();
@@ -85,7 +88,6 @@ private:
     void dispatchAxis(int axis, int value);
     void dispatchButton(int button, bool down);
     void inject(float dt);
-    void updatePointer(float dt);
 
 public:
     static VRInput* get() { return s_instance; }
@@ -97,6 +99,11 @@ public:
      *  OpenXR actions, fills the hand states and feeds STK's input. */
     void update(float dt);
     const HandState& hand(int side) const { return m_hands[side]; }
+    /** The controller's aim pose (OpenXR local space, forward = -Z). */
+    bool aimPose(int hand, XrPosef& out) const;
+    float triggerValue(int hand) const { return m_buttons[hand].trigger; }
+    /** Left thumbstick steering, -1..1 (radial dead zone). */
+    float stickSteer() const;
     const Buttons& buttons(int side) const { return m_buttons[side]; }
 
     /** The dedicated Look-Back button is held (the only thing that turns

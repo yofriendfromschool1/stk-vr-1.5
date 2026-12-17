@@ -89,6 +89,7 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     {
         m_kart = kart;
         m_have_prev = false;
+        m_comfort.reset();
         m_len = std::max(0.6f, kart->getKartLength());
         m_width = std::max(0.3f, kart->getKartWidth());
         m_height = std::max(0.4f, kart->getKartHeight());
@@ -177,8 +178,14 @@ void VRCamera::update(float dt, const AbstractKart* kart)
     m_bump_y += m_bump_vy * dt;
     m_bump_y = std::max(-Tuning::BUMP_MAX_Y, std::min(Tuning::BUMP_MAX_Y, m_bump_y));
     // Optional extra jolt on top of the locked cockpit (off by default).
-    m_bump_y_scaled = m_bump_y * rigScale() *
-                      comfortScale(UserConfigParams::m_vr_bumps);
+    m_bump_y_scaled = UserConfigParams::m_vr_shake_fx ? 0.0f :
+        m_bump_y * rigScale() * comfortScale(UserConfigParams::m_vr_bumps);
+
+    const vector3df anchor =
+        cockpitToWorld(m_eye_local + vector3df(0, m_bump_y_scaled, 0));
+    m_view = m_comfort.update(dt, vworld, kart->getKartAnimation() != NULL,
+                              m_right, m_up, m_fwd, m_origin, anchor);
+    m_view_anchor = anchor + m_view.offset;
 
     m_valid = true;
 
@@ -207,6 +214,11 @@ void VRCamera::update(float dt, const AbstractKart* kart)
         worst = std::max(worst, (local - m_eye_local).getLength());
         hop = std::max(hop, m_origin.Y -
                        (float)kart->getSmoothedTrans().getOrigin().y());
+        // how far the comfort options take the view off the chassis
+        static float tilt = 0.0f, lift = 0.0f;
+        tilt = std::max(tilt, std::acos(std::max(-1.0f, std::min(1.0f,
+                        m_view.up.dotProduct(m_up)))) / DEG);
+        lift = std::max(lift, std::fabs(m_view.offset.Y));
         wait += dt;
         if (wait >= 1.0f)
         {
@@ -214,6 +226,13 @@ void VRCamera::update(float dt, const AbstractKart* kart)
                       "node above physics %.3f m, speed %.1f", worst,
                       asinf(std::max(-1.0f, std::min(1.0f, fwd.Y))) / DEG,
                       hop, m_speed);
+            Log::info("VRCamera", "view: roll %.1f pitch %.1f deg vs chassis "
+                      "up %.1f deg, offset %.3f m, blink %.2f",
+                      std::atan2(m_view.right.Y, m_view.up.Y) / DEG,
+                      asinf(std::max(-1.0f, std::min(1.0f,
+                            m_view.forward.Y))) / DEG,
+                      tilt, lift, m_comfort.getBlink());
+            tilt = lift = 0.0f;
             wait = worst = 0.0f;
             hop = -10.0f;
         }
@@ -246,10 +265,11 @@ void VRCamera::getEyeCamera(int eye, bool flip, vector3df& pos, vector3df& targe
         e.up = f(e.up);
         e.fwd = f(e.fwd);
     }
-    Pose w = seatToWorld(e);
-    pos = w.pos;
-    target = w.pos + w.fwd;
-    up = w.up;
+    auto view = [this](const vector3df& v)
+    { return m_view.right * v.X + m_view.up * v.Y + m_view.forward * v.Z; };
+    pos = m_view_anchor + view(e.pos);
+    target = pos + view(e.fwd);
+    up = view(e.up);
 
     // Developer aid for --vr-sim: look at the cockpit from outside to inspect
     // the avatar (STK_VR_SIM_THIRD="side,height,back" in metres, default

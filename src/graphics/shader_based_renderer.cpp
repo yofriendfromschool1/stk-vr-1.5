@@ -920,6 +920,10 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
     const core::vector3df saved_target = camnode->getTarget();
     const core::vector3df saved_up = camnode->getUpVector();
 
+    // the boost's radial blur, for the eyes only when the player wants it off
+    const bool saved_blur = UserConfigParams::m_motionblur;
+    if (VR::Stereo::reduceEffects())
+        UserConfigParams::m_motionblur = false;
     for (int eye = 0; eye < 2; eye++)
     {
         unsigned fbo = 0, w = 0, h = 0;
@@ -958,6 +962,7 @@ bool ShaderBasedRenderer::renderVR(float dt, bool is_loading)
                               m_rtts->getWidth(), m_rtts->getHeight(), w, h);
     }
     VR::Stereo::end();
+    UserConfigParams::m_motionblur = saved_blur;
 
     // Hand the camera node back to STK exactly as it was.
     camnode->setProjectionMatrix(saved_projection, false);

@@ -28,6 +28,7 @@
 #include "states_screens/state_manager.hpp"
 #include "utils/log.hpp"
 #include "utils/string_utils.hpp"
+#include "vr/vr_hooks.hpp"
 
 #include <algorithm>
 #include <string>
@@ -558,6 +559,10 @@ bool ScreenKeyboard::onEscapePressed()
  */
 bool ScreenKeyboard::shouldUseScreenKeyboard()
 {
+    // in a headset neither STK's nor the system's keyboard can be seen:
+    // vr/vr_keyboard takes their place
+    if (VR::isActive())
+        return false;
     return UserConfigParams::m_screen_keyboard == 1;
 }
 

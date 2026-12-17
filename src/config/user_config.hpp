@@ -590,6 +590,41 @@ namespace UserConfigParams
             &m_vr_group,
             "Extra cockpit jolt on impacts: 0 = off (head locked to the kart), 1 = low, 2 = medium, 3 = full") );
 
+    PARAM_PREFIX IntUserConfigParam          m_vr_horizon_lock
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_horizon_lock",
+            &m_vr_group,
+            "Comfort, view only: keep the horizon level in roll. 0 = off, 1 = half, 2 = full") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_pitch_stab
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_pitch_stabilization",
+            &m_vr_group,
+            "Comfort, view only: reduce uphill/downhill tilt. 0 = off, 1 = 50%, 2 = 100%") );
+
+    PARAM_PREFIX IntUserConfigParam          m_vr_damping
+            PARAM_DEFAULT( IntUserConfigParam(0, "vr_vertical_damping",
+            &m_vr_group,
+            "Comfort, view only: smooth bumps and the drift hop. 0 = off, 1 = low, 2 = medium, 3 = high") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_fade
+            PARAM_DEFAULT( BoolUserConfigParam(false, "vr_crash_fade",
+            &m_vr_group,
+            "Comfort: blink to dark across rescues, teleports and violent hits") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_spin_limit
+            PARAM_DEFAULT( BoolUserConfigParam(false, "vr_spin_limit",
+            &m_vr_group,
+            "Comfort, view only: turn the view slowly while the kart spins out") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_shake_fx
+            PARAM_DEFAULT( BoolUserConfigParam(false, "vr_reduce_effects",
+            &m_vr_group,
+            "Comfort: no boost blur and no cabin jolt in VR") );
+
+    PARAM_PREFIX BoolUserConfigParam         m_vr_reference
+            PARAM_DEFAULT( BoolUserConfigParam(false, "vr_reference_marks",
+            &m_vr_group,
+            "Comfort: faint level horizon ticks and a nose mark") );
+
     PARAM_PREFIX FloatUserConfigParam        m_vr_lookback_yaw
             PARAM_DEFAULT( FloatUserConfigParam(115.0f, "vr_lookback_yaw",
             &m_vr_group, "Head yaw (degrees, left or right) that arms rear item firing") );

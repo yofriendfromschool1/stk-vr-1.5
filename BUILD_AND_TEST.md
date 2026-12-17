@@ -81,7 +81,7 @@ Never commit keystores (`*.jks`, `*.keystore`): they are git-ignored.
 
 | Action | Wheel mode | Joystick mode |
 |---|---|---|
-| Steer | grab the wheel with grip, turn it (1 or 2 hands); left stick when not holding it | left stick |
+| Steer | grab the rim with grip, turn it (1 or 2 hands); the stick does not steer | left stick (15 % radial dead zone); the wheel is not grabbed |
 | Horn | put a hand on the middle of the wheel (no grip needed) | same |
 | Accelerate / brake | right / left trigger | right / left trigger |
 | Fire / Nitro | A / B | A / B |
@@ -89,19 +89,34 @@ Never commit keystores (`*.jks`, `*.keystore`): they are git-ignored.
 | Look back (flips the view) | right stick click | right stick click |
 | Pause | left menu | left menu |
 | Recenter | hold left stick click | same |
-| Menus | laser pointer + trigger, or stick + A / B | same |
+| Menus | laser pointer (either hand) + trigger, or stick + A / B | same |
+| Typing | click a text field: the VR keyboard opens; trigger on a key (either hand) | same |
 
 Options -> **VR** tab (also a button on the Interface tab; reachable from the pause
 menu). Stored in the user config, `<VR>` group:
 
 * world scale 0.50x to 2.00x (above 1 the world looks bigger)
 * steering mode, wheel sensitivity / deadzone / full-lock angle (default 125 degrees)
-* haptics, extra cabin jolt (**Off** by default: the head is locked to the kart),
-  look-back fire angle, seat height, recenter binding
+* haptics, look-back fire angle, seat height, recenter binding
 * rear-view mirror (on by default), quality, update rate, height, tilt
 * race HUD: **3D dashboard** (default) / floating stereo / off, scale, height, distance,
   opacity
-* comfort vignette: **Off** (default) / Low / Medium / High
+* **Comfort** column, every entry **Off** by default. All of them change only what the
+  local eyes see:
+  * vignette (Low / Medium / High): darkens the edges with speed, turning, drifting,
+    bumps and air time
+  * horizon lock (Half / Full): removes that share of the kart's roll from the view
+    (at most 60 degrees; not on walls or in loops)
+  * slope leveling (50 / 100 %): the same for uphill and downhill tilt (at most 25 degrees)
+  * bump damping (Low / Medium / High): smooths bumps and the drift hop; ramps are
+    followed without lag
+  * crash blink: a short dark blink across rescues, explosions, teleports and sudden
+    reversals of direction
+  * calm spinouts: while the kart spins, the view turns at most 60 degrees a second
+    and the edges darken
+  * no boost blur: no motion blur in the eyes during boosts, and no cabin jolt
+  * horizon marks: two faint level ticks to the sides and a small mark low in the middle
+  * cabin jolt (Low / Medium / Full): the opposite of comfort, extra shake on impacts
 * wind sound 0 to 100 % (default 60 %, also scaled by STK's SFX volume)
 
 ## 3. Testing against a standard 1.5 server (side by side)
@@ -139,12 +154,19 @@ menu). Stored in the user config, `<VR>` group:
    * **Wheel and horn**: clockwise turns right, counter-clockwise left, on hills and in
      corners too; touching the hub honks once (with a haptic pulse) and only you hear it.
      Turn far past the lock during a drift, bring your hands back: the wheel reads
-     centre again.
+     centre again. Drift with your hands straight: the kart's own wheel stays straight
+     (other players still see STK's usual animation).
+   * **Where centre is**: it is where your hands are when you take hold, so grab with the
+     hands level. The dead zone (3 degrees by default) still applies around it.
+   * **Keyboard**: chat, kart and track search, player name, login (passwords show as
+     `*`). Enter and Close hide it; clicking the field again reopens it. While it is
+     open, only clicks (not hovering) affect the menu behind it.
+   * **Pointer**: a beam and dot in every menu and on the keyboard, none while driving.
    * **Camera**: up steep slopes at speed and through drift hops the view stays put in
      the kart, with no clipping into the bodywork or the road.
    * **Audio**: wind rises gently with speed and stops in the pause menu; with a
      bubblegum shield all sounds are muffled until it pops.
-   * **Comfort**: the vignette is off until you enable it.
+   * **Comfort**: everything is off until you enable it.
 4. Flat-screen sanity: run the same binary without `--vr` (or with `--no-vr`) and play
    normally; run `--vr` with the headset disconnected: it logs
    `OpenXR is not available, running on the flat screen` and starts the game.
@@ -163,7 +185,8 @@ unless noted. They are `Tuning::` constants (rebuild) except the config values.
 | `WHEEL_RADIUS`, `WHEEL_GRAB_RADIUS` (`vr_wheel.hpp`) | 0.15, 0.11 | wheel size for karts without their own (else the model's wheel is measured) and grab distance |
 | `WHEEL_DOWN`, `WHEEL_FWD` | 0.30, 0.42 | wheel position for karts without a wheel bone |
 | `HORN_RADIUS`, `HORN_DEPTH`, `HORN_COOLDOWN` | 0.09, 0.08, 0.4 s | horn pad volume and debounce |
-| `GRAB_ON`, `GRAB_OFF`, `WHEEL_RETURN_SPEED`, `WHEEL_TICK_DEG` | 0.65, 0.35, 360, 30 | grip thresholds, self-centring, detent spacing |
+| `GRAB_ON`, `GRAB_OFF`, `RELEASE_DELAY` | 0.72, 0.42, 0.08 s | grip thresholds and release debounce |
+| `WHEEL_MIN_RADIUS`, `WHEEL_RETURN_SPEED`, `WHEEL_TICK_DEG` | 0.04, 90, 30 | dead hub, self-centring (deg/s, plus a proportional pull), detent spacing |
 | `HAPTIC_GAIN` | 1.0 | global haptic gain (config `vr_haptics` scales it) |
 | `MIRROR_UP`, `MIRROR_FWD`, `MIRROR_WIDTH`, `MIRROR_HFOV_DEG`, `MIRROR_PITCH_DEG` (`vr_mirror.hpp`) | 0.21, 0.55, 0.36, 130, 6 | mirror position/size and rear camera |
 | `DASH_DOWN`, `DASH_FWD`, `CLUSTER_HALF_W/H` (`vr_dash.hpp`) | 0.195, 0.52, 0.130/0.065 | instrument cluster; it moves further out if the kart's wheel is in the way |
@@ -185,29 +208,34 @@ with a fake headset and shows both eyes side by side in the window.
 | `STK_VR_SIM_WHEEL_BACK=<s>`, `STK_VR_SIM_DRIFT=1` | bring the hands back to straight; hop/drift every 3 s |
 | `STK_VR_SIM_DOCK=1`, `STK_VR_DEBUG_CAMERA=1` | keep the eye views up with the docked menu; log eye anchor error and chassis pitch |
 | `STK_VR_SIM_HORN=1` | right hand taps the horn pad every 2 s |
+| `STK_VR_WHEEL_TEST=1`, `STK_VR_COMFORT_TEST=1` | run the steering wheel / comfort self-tests at startup (lines tagged `VRWheelTest`, `VRComfortTest`) |
+| `STK_VR_SIM_COMPOSE=1` | show menu panel, keyboard and pointer as the headset layers them |
+| `STK_VR_SIM_AIM="u,v"`, `STK_VR_SIM_TYPE="text"` | point at the menu panel (0..1 from the lower left); type on the VR keyboard (`\|` Enter, `\b` Backspace, bytes 1-4 Shift, Sym, Clear, Close) |
 | `STK_VR_SIM_DRIVE=1`, `STK_VR_SIM_STICK=<x>`, `STK_VR_SIM_FIRE=1` | accelerate, thumbstick, fire (all through the virtual gamepad) |
 | `STK_VR_SIM_PAUSE=<s>` | press pause |
 | `STK_VR_SIM_CLICK="970:855,tab_vr"` | click window positions / widget ids |
 | `STK_VR_SIM_YAW=<deg>`, `STK_VR_SIM_THIRD="side,height,back"` | head yaw, outside view |
 | `STK_VR_SIM_SHIELD=1`, `STK_VR_SIM_VIGNETTE=1`, `STK_VR_NO_EFX=1` | pretend shield / motion, test the no-EFX fallback |
 | `STK_VR_SIM_SHOT=<n>`, `STK_VR_SIM_SHOT_PATH=<tga>`, `STK_VR_SIM_SHOT_MENU=1` or `all` | screenshot after n frames |
+| `--vr-debug` (command line) | log wheel anchors and resets |
 | `STK_VR_DEBUG_INPUT/AUDIO/IK=1`, `STK_VR_DUMP_BONES=1`, `STK_VR_NO_IK=1`, `STK_VR_SHOW_HEAD=1` | traces |
 
 ## 6. What was and was not verified
 
 Verified on a Windows PC without a headset: desktop builds with `USE_OPENXR=ON` compile
-and link and the arm64 APK builds. In `--vr-sim`: the eye anchor stays within 0.1 mm of
-its place on the chassis on slopes up to 27 degrees and through drift hops; the wheel
-turned 300 degrees past a 125 degree lock reads exactly centre when the hands return;
-pause, Options, VR Settings and back request no menu music; dashboard, mirror and docked
-menu screenshots; all stock drivers run without crashes. The angle tracking also has a
-standalone unit test.
+and link and the arm64 APK builds.
 
-GLES 3.0: every VR shader compiles and links on ANGLE and Mesa. ANGLE reproduces the
-Quest failure of the earlier build (a depth texture sampled with a linear filter reads
-as garbage, hiding everything depth tested) and passes with the nearest sampler now
-used. It has not been confirmed on an Adreno GPU.
+* Wheel self-test: 220 degrees past the lock and back reads exactly zero with one and two
+  hands, on 9 cm and 15 cm wheels, through one-frame grip drops, tracking drops and
+  hands joining or leaving past the lock.
+* Comfort self-test: all off gives the chassis frame exactly; lock, leveling, damping,
+  spin limiting and blink behave as described above on synthetic motion.
+* In `--vr-sim`: the model's wheel turns in its own plane on Tux, Pidgin and Nolok;
+  typing into the kart search filters live; Shift, symbols, Clear, Backspace and
+  password masking work; the settings screen shows every comfort option Off.
+* GLES 3.0: every VR shader compiles and links on ANGLE. It has not been confirmed on an
+  Adreno GPU.
 
-Needs a headset: that the dashboard and mirror now show on Quest, comfort of the locked
-camera, controller bindings, haptics, hand tracking, horn reach, dashboard size,
-vignette feel, audio loudness, Quest/PICO performance, Linux runtime.
+Needs a headset: feel of the wheel, comfort of every option, keyboard size and height,
+pointer aim, controller bindings, haptics, the overlay layer on each runtime, chat in a
+real lobby, Quest/PICO performance, Linux runtime.

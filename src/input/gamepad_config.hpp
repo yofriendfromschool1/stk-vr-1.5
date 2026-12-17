@@ -113,6 +113,8 @@ public:
     /** Return deadzone of this configuration. */
     int getDeadzone() const { return m_deadzone; }
     // ------------------------------------------------------------------------
+    void setDeadzone(int deadzone) { m_deadzone = deadzone; }
+    // ------------------------------------------------------------------------
     virtual bool isGamePad()  const OVERRIDE { return true; }
     // ------------------------------------------------------------------------
     virtual bool isKeyboard() const OVERRIDE { return false; }

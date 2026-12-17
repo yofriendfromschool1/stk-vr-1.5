@@ -160,6 +160,8 @@ void VRAvatar::detach()
     m_scanned = m_driver = false;
     m_rig = Rig::Result();
     m_wheel_found = false;
+    m_steer_joint = m_steer_armature = m_steer_local = -1;
+    m_wheel_angle = 0.0f;
     m_anchor_latched = false;
     for (Target& t : m_targets)
         t = Target();
@@ -230,6 +232,8 @@ void VRAvatar::scan()
         }
     }
     findWheel();
+    if (m_wheel_found)
+        m_node->setPoseModifier([this](GE::Armature& a) { onPose(a); });
     if (best < 0)
     {
         Log::info("VRAvatar", "Kart '%s' has no driver rig: using gloves",
@@ -294,14 +298,174 @@ void VRAvatar::findWheel()
         lo.Y = std::min(lo.Y, p.Y); hi.Y = std::max(hi.Y, p.Y);
         lo.Z = std::min(lo.Z, p.Z); hi.Z = std::max(hi.Z, p.Z);
     }
-    vector3df centre = (lo + hi) * 0.5f;
+
+    // which armature and joint turn the wheel
+    offset = 0;
+    std::vector<GE::Armature>& arms = mesh->getArmatures();
+    unsigned joints = 0;
+    for (unsigned a = 0; a < arms.size(); a++)
+    {
+        if (global >= offset && global < offset + (int)arms[a].m_joint_used)
+        {
+            m_steer_armature = (int)a;
+            m_steer_local = global - offset;
+        }
+        offset += (int)arms[a].m_joint_used;
+        joints += arms[a].m_joint_used;
+    }
+    if (m_steer_armature < 0)
+        return;
+
+    // The column: how the model's own animation moves the wheel between
+    // straight ahead and full left is exactly a turn about it.
+    KartModel* model = const_cast<AbstractKart*>(m_kart)->getKartModel();
+    const int straight = model ? model->getFrame(KartModel::AF_STRAIGHT) : -1;
+    const int left = model ? model->getFrame(KartModel::AF_LEFT) : -1;
+    matrix4 posed;                  // bind pose -> straight ahead
+    vector3df centre = (lo + hi) * 0.5f, hub, axis;
+    bool from_animation = false;
+    float left_turn = 0.0f;       // full left lock about `axis`, radians
+    if (straight >= 0)
+    {
+        std::vector<matrix4> skin(joints);
+        mesh->getSkinningMatrices((float)straight, skin, -1.0f, -1.0f);
+        posed = skin[global];
+        posed.transformVect(centre);
+        matrix4 unposed;
+        if (left >= 0 && left != straight && posed.getInverse(unposed))
+        {
+            mesh->getSkinningMatrices((float)left, skin, -1.0f, -1.0f);
+            const matrix4 turn = skin[global] * unposed;
+            const float* t = turn.pointer();
+            vector3df n(t[6] - t[9], t[8] - t[2], t[1] - t[4]);
+            const float sine = 0.5f * n.getLength();
+            const float angle = atan2f(sine, 0.5f * (t[0] + t[5] + t[10] - 1));
+            if (angle > 0.09f && sine > 0.02f)
+            {
+                n.normalize();
+                // the point of the column nearest the middle of the wheel
+                vector3df moved = centre;
+                turn.transformVect(moved);
+                vector3df d = moved - centre;
+                d -= n * d.dotProduct(n);
+                const vector3df r = d.crossProduct(n) *
+                    (0.5f / tanf(angle * 0.5f)) - d * 0.5f;
+                hub = centre - r;
+                axis = n;
+                left_turn = angle;
+                from_animation = true;
+            }
+        }
+    }
+    else
+        posed.makeIdentity();
+    if (!from_animation)
+    {
+        // no steering animation: the disc is the direction in which its
+        // vertices spread least (power iteration on trace*I - covariance)
+        vector3df mean(0, 0, 0);
+        for (const vector3df& p : pts)
+            mean += p;
+        mean /= (float)pts.size();
+        float m[3][3] = { { 0 } };
+        for (const vector3df& p : pts)
+        {
+            const vector3df d = p - mean;
+            const float v[3] = { d.X, d.Y, d.Z };
+            for (int i = 0; i < 3; i++)
+                for (int j = 0; j < 3; j++)
+                    m[i][j] += v[i] * v[j];
+        }
+        const float trace = m[0][0] + m[1][1] + m[2][2];
+        axis = vector3df(0.1f, 0.6f, -0.8f);
+        for (int it = 0; it < 64 && trace > 0.0f; it++)
+        {
+            const float v[3] = { axis.X, axis.Y, axis.Z };
+            float out[3];
+            for (int i = 0; i < 3; i++)
+                out[i] = trace * v[i] -
+                         (m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]);
+            axis = vector3df(out[0], out[1], out[2]);
+            axis.normalize();
+        }
+        posed.rotateVect(axis);
+        axis.normalize();
+        hub = centre;
+    }
+    // towards the driver: backwards in kart space
+    vector3df in_kart = axis;
+    to_kart.rotateVect(in_kart);
+    if (in_kart.Z > 0.0f)
+    {
+        axis = -axis;
+        in_kart = -in_kart;
+        left_turn = -left_turn;
+    }
+    in_kart.normalize();
+    if (in_kart.Z < 0.35f && !from_animation && in_kart.Z > -0.35f)
+    {
+        // not a plausible column: assume a tilted one
+        in_kart = vector3df(0.0f, 0.55f, -0.84f);
+        matrix4 back;
+        to_kart.getInverse(back);
+        axis = in_kart;
+        back.rotateVect(axis);
+        axis.normalize();
+    }
+
+    // The rim: the vertices far from the column. Their middle is where the
+    // hands go (the bone may carry a shaft that pulls the box off centre).
+    float outer = 0.0f;
+    std::vector<vector3df> rim = pts;
+    for (vector3df& p : rim)
+    {
+        posed.transformVect(p);
+        const vector3df d = p - hub;
+        outer = std::max(outer, (d - axis * d.dotProduct(axis)).getLength());
+    }
+    vector3df sum(0, 0, 0);
+    int count = 0;
+    for (const vector3df& p : rim)
+    {
+        const vector3df d = p - hub;
+        if ((d - axis * d.dotProduct(axis)).getLength() > 0.75f * outer)
+        {
+            sum += p;
+            count++;
+        }
+    }
+    if (count > 0)
+    {
+        const vector3df d = sum / (float)count - hub;
+        centre = hub + axis * d.dotProduct(axis);
+    }
+
+    matrix4 unposed;
+    if (!posed.getInverse(unposed))
+        return;
+    m_hub_bind = hub;
+    unposed.transformVect(m_hub_bind);
+    m_axis_bind = axis;
+    unposed.rotateVect(m_axis_bind);
+    m_axis_bind.normalize();
+
+    vector3df kart_hub = hub, kart_edge = hub + axis.crossProduct(
+        fabsf(axis.Y) < 0.9f ? vector3df(0, 1, 0) : vector3df(1, 0, 0))
+        .normalize() * outer;
+    to_kart.transformVect(kart_hub);
+    to_kart.transformVect(kart_edge);
     to_kart.transformVect(centre);
     m_wheel_center = centre;
-    m_wheel_radius = 0.5f * (hi.X - lo.X);
+    m_wheel_radius = kart_edge.getDistanceFrom(kart_hub);
     m_wheel_found = true;
+    // (left must come out negative: counter clockwise for the driver)
     Log::info("VRAvatar", "[%s] steering wheel at kart-local (%.2f, %.2f, %.2f) "
-              "radius %.2f", m_ident.c_str(), centre.X, centre.Y, centre.Z,
-              m_wheel_radius);
+              "radius %.2f, column (%.2f, %.2f, %.2f) from the %s, left lock "
+              "%.0f deg",
+              m_ident.c_str(), centre.X, centre.Y, centre.Z, m_wheel_radius,
+              in_kart.X, in_kart.Y, in_kart.Z,
+              from_animation ? "steering animation" : "wheel's shape",
+              left_turn * 180.0f / 3.14159265f);
 }   // findWheel
 
 // ----------------------------------------------------------------------------
@@ -428,10 +592,80 @@ void VRAvatar::update(float dt, const AbstractKart* kart)
         for (int f = 0; f < 5; f++)
             t.curl[f] = h.curl[f];
     }
-    // STK skinned the driver during OnAnimate, before these targets existed:
-    // skin it again now so the arms show this frame's controller poses.
-    m_node->getMeshForCurrentFrame();
 }   // update
+
+// ----------------------------------------------------------------------------
+/** Keeps the model on its straight-ahead frame: the frames in between turn
+ *  the wheel (and lean the driver) by STK's physics steering, which during a
+ *  drift is far from what the player's hands do. Other animations (jumps,
+ *  winning, rescues) are left alone. */
+void VRAvatar::holdStraight()
+{
+    KartModel* model = const_cast<AbstractKart*>(m_kart)->getKartModel();
+    if (!model)
+        return;
+    const float frame = m_node->getFrameNr();
+    const KartModel::AnimationFrameType sets[2][3] = {
+        { KartModel::AF_LEFT, KartModel::AF_STRAIGHT, KartModel::AF_RIGHT },
+        { KartModel::AF_BACK_LEFT, KartModel::AF_BACK_STRAIGHT,
+          KartModel::AF_BACK_RIGHT } };
+    for (const auto& set : sets)
+    {
+        const int left = model->getFrame(set[0]);
+        const int straight = model->getFrame(set[1]);
+        const int right = model->getFrame(set[2]);
+        if (left < 0 || straight < 0 || right < 0)
+            continue;
+        if (frame >= (float)std::min(left, right) - 0.01f &&
+            frame <= (float)std::max(left, right) + 0.01f)
+        {
+            m_node->setCurrentFrame((float)straight);
+            return;
+        }
+    }
+}   // holdStraight
+
+// ----------------------------------------------------------------------------
+void VRAvatar::pose(float wheel_deg)
+{
+    if (!m_node || !m_kart || (!m_driver && !m_wheel_found))
+        return;
+    m_wheel_angle = wheel_deg;
+    if (m_wheel_found)
+        holdStraight();
+    // STK skinned the model during OnAnimate, before this frame's controller
+    // targets and wheel angle existed: skin it again now.
+    m_node->getMeshForCurrentFrame();
+}   // pose
+
+// ----------------------------------------------------------------------------
+/** Rotates the wheel bone (and whatever hangs on it) about the column. */
+void VRAvatar::turnWheel(GE::Armature& arm)
+{
+    const int root = m_steer_local;
+    if (root < 0 || root >= (int)arm.m_world_matrices.size() ||
+        std::fabs(m_wheel_angle) < 0.01f)
+        return;
+    const matrix4 skin =
+        arm.m_world_matrices[root].first * arm.m_joint_matrices[root];
+    vector3df hub = m_hub_bind, axis = m_axis_bind;
+    skin.transformVect(hub);
+    skin.rotateVect(axis);
+    const matrix4 turn =
+        rotationAbout(hub, axis, m_wheel_angle * 3.14159265f / 180.0f);
+    // decide first, then move: parents may come after their children
+    std::vector<int> moved;
+    for (int j = 0; j < (int)arm.m_world_matrices.size(); j++)
+    {
+        int p = j;
+        for (int depth = 0; p >= 0 && p != root && depth < 64; depth++)
+            p = p < (int)arm.m_parent_infos.size() ? arm.m_parent_infos[p] : -1;
+        if (p == root)
+            moved.push_back(j);
+    }
+    for (int j : moved)
+        arm.m_world_matrices[j].first = turn * arm.m_world_matrices[j].first;
+}   // turnWheel
 
 // ----------------------------------------------------------------------------
 /** With a rigged driver the eyes sit where the character's head is. Latched
@@ -471,7 +705,13 @@ void VRAvatar::updateEyeAnchor()
 // ----------------------------------------------------------------------------
 void VRAvatar::onPose(GE::Armature& arm)
 {
-    if (!m_node || &arm != &m_node->getSPM()->getArmatures()[m_armature_index])
+    if (!m_node)
+        return;
+    std::vector<GE::Armature>& arms = m_node->getSPM()->getArmatures();
+    if (m_steer_armature >= 0 && m_steer_armature < (int)arms.size() &&
+        &arm == &arms[m_steer_armature])
+        turnWheel(arm);
+    if (!m_driver || &arm != &arms[m_armature_index])
         return;
 
     // 1. Seated upper body: the character's arms follow the controllers.

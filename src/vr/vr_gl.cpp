@@ -37,7 +37,7 @@ unsigned s_vao = 0;
 unsigned s_vbo = 0, s_ibo = 0;
 
 struct Prog { unsigned id = 0; };
-Prog s_quad, s_depth, s_mesh, s_vignette, s_2d;
+Prog s_quad, s_depth, s_mesh, s_vignette, s_2d, s_xr;
 
 /** Our own samplers: what STK last bound to a texture unit would otherwise
  *  decide how our textures are read. In particular OpenGL ES can not sample a
@@ -138,6 +138,49 @@ void main()
     if (u_use_tex == 2)
         t.rgb = vec3(1.0);    // only the image's shape, in our colour
     o_color = t * u_color;
+}
+)");
+
+    s_xr.id = compile(R"(
+uniform mat4 u_vp;
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in vec2 a_uv;
+out vec4 v_color;
+out vec2 v_uv;
+void main()
+{
+    gl_Position = u_vp * vec4(a_pos, 1.0);
+    v_color = a_color;
+    v_uv = a_uv;
+}
+)", R"(
+uniform sampler2D u_tex;
+uniform int u_shape;
+in vec4 v_color;
+in vec2 v_uv;
+out vec4 o_color;
+void main()
+{
+    if (u_shape == 3)
+    {
+        o_color = vec4(texture(u_tex, v_uv).rgb, 1.0);
+        return;
+    }
+    float a = v_color.a;
+    vec3 c = v_color.rgb;
+    if (u_shape == 1)
+        a *= 1.0 - smoothstep(0.25, 1.0, abs(v_uv.x));
+    else if (u_shape == 2)
+    {
+        float d = length(v_uv);
+        float core = 1.0 - smoothstep(0.50, 0.60, d);
+        float ring = 1.0 - smoothstep(0.66, 0.74, d);
+        float glow = 0.45 * (1.0 - smoothstep(0.60, 1.0, d));
+        c = mix(vec3(0.05, 0.10, 0.18), c, core);   // dark rim, readable on white
+        a *= max(ring, glow);
+    }
+    o_color = vec4(c * a, a);
 }
 )");
 
@@ -513,6 +556,46 @@ void draw2D(const Vertex2D* v, unsigned count, unsigned texture,
 }   // draw2D
 
 // ----------------------------------------------------------------------------
+void drawXr(const float view_projection[16], const XrVertex* v, unsigned count,
+            unsigned texture, XrShape shape)
+{
+    if (!count)
+        return;
+    ensureInit();
+    glUseProgram(s_xr.id);
+    glBindVertexArray(s_vao);
+    glUniformMatrix4fv(glGetUniformLocation(s_xr.id, "u_vp"), 1, GL_FALSE,
+                       view_projection);
+    glUniform1i(glGetUniformLocation(s_xr.id, "u_shape"), (int)shape);
+    if (texture)
+    {
+        bindTexture(texture, s_linear);
+        glUniform1i(glGetUniformLocation(s_xr.id, "u_tex"), 0);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, s_vbo);
+    glBufferData(GL_ARRAY_BUFFER, count * sizeof(XrVertex), v, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(XrVertex), (void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(XrVertex),
+                          (void*)(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(XrVertex),
+                          (void*)(7 * sizeof(float)));
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    glDisableVertexAttribArray(0);
+    glDisableVertexAttribArray(1);
+    glDisableVertexAttribArray(2);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}   // drawXr
+
+// ----------------------------------------------------------------------------
 void restoreState()
 {
     glBindSampler(0, (GLuint)s_saved_sampler);
@@ -541,6 +624,7 @@ void shutdown()
     glDeleteProgram(s_mesh.id);
     glDeleteProgram(s_vignette.id);
     glDeleteProgram(s_2d.id);
+    glDeleteProgram(s_xr.id);
     glDeleteSamplers(1, &s_linear);
     glDeleteSamplers(1, &s_nearest);
     s_vao = 0;

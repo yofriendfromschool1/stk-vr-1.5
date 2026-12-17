@@ -53,6 +53,11 @@ private:
     irr::core::vector3df m_wheel_center;
     float m_wheel_radius = 0.0f;
     int m_steer_joint = -1;       // mesh wide joint index of the wheel bone
+    // The wheel bone in its armature, and the wheel's hub and axis in the
+    // bind pose (axis towards the driver)
+    int m_steer_armature = -1, m_steer_local = -1;
+    irr::core::vector3df m_hub_bind, m_axis_bind;
+    float m_wheel_angle = 0.0f;   // degrees to turn the model's wheel by
 
     // Per frame controller targets in mesh space
     struct Target
@@ -70,6 +75,8 @@ private:
     static VRAvatar* s_instance;
     void scan();
     void findWheel();
+    void turnWheel(GE::Armature& arm);
+    void holdStraight();
     bool meshToKart(irr::core::matrix4& out) const;
     void onPose(GE::Armature& arm);
     void solveArm(GE::Armature& arm, int side);
@@ -84,6 +91,11 @@ public:
     /** Once per frame, after STK animated the scene: (re)attaches to the
      *  local kart, computes the IK targets and re-skins the driver. */
     void update(float dt, const AbstractKart* kart);
+    /** Once per frame, after the steering wheel was solved: turns the
+     *  model's own wheel to `wheel_deg` (clockwise as the driver sees it) and
+     *  skins the model. STK animates that wheel from its physics steering,
+     *  which a drift turns by itself; in the cockpit it follows the hands. */
+    void pose(float wheel_deg);
     /** Draws procedural gloves/sleeves for karts without a driver rig. */
     void drawFallback(const GL::EyeMatrices& m);
     bool hasRiggedDriver() const { return m_driver; }

@@ -81,18 +81,60 @@ void drawComfortVignette(const irr::core::matrix4& proj)
                           (int)UserConfigParams::m_vr_vignette));
     static const bool force = getenv("STK_VR_SIM_VIGNETTE") != NULL;
     const float motion = force ? 1.0f : s_motion;
-    if (level == 0 || motion < 0.02f)
-        return;                              // off by default: no cost
+    VRCamera* cam = VRCamera::get();
+    const float spin = cam ? cam->comfort().getSpinDarkness() : 0.0f;
+    // off by default: no cost
+    if ((level == 0 || motion < 0.02f) && spin < 0.02f)
+        return;
     static const float strength[4] = { 0.0f, 0.60f, 0.78f, 0.92f };
-    static const float inner[4]    = { 0.0f, 1.00f, 0.83f, 0.68f };
+    static const float inner[4]    = { 0.75f, 1.00f, 0.83f, 0.68f };
     // centre on this eye's forward direction (the projection is asymmetric)
     float v[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
     proj.multiplyWith1x4Matrix(v);
     const float cx = std::fabs(v[3]) > 1e-4f ? v[0] / v[3] : 0.0f;
     const float cy = std::fabs(v[3]) > 1e-4f ? v[1] / v[3] : 0.0f;
     const float r = inner[level] - 0.10f * motion;
-    GL::drawVignette(cx, cy, r, r + 0.45f, strength[level] * motion);
+    GL::drawVignette(cx, cy, r, r + 0.45f,
+                     std::max(strength[level] * motion, 0.8f * spin));
 }   // drawComfortVignette
+
+// ----------------------------------------------------------------------------
+/** "Reference marks": two faint level ticks out to the sides and a small mark
+ *  low in the middle. They hold still relative to the seat and the horizon,
+ *  which gives the inner ear something to agree with. */
+void drawReferenceMarks(const GL::EyeMatrices& m)
+{
+    VRCamera* cam = VRCamera::get();
+    if (!UserConfigParams::m_vr_reference || !cam || !cam->isValid())
+        return;
+    irr::core::vector3df f = cam->view().forward;
+    f.Y = 0.0f;
+    if (f.getLengthSQ() < 0.01f)
+        return;
+    f.normalize();
+    const irr::core::vector3df up(0, 1, 0);
+    const irr::core::vector3df right = up.crossProduct(f);
+    const float k = rigScale();
+    auto mark = [&](float azimuth, float elevation, float distance,
+                    float half_w, float half_h)
+    {
+        const float a = azimuth * 3.14159265f / 180.0f;
+        const float e = elevation * 3.14159265f / 180.0f;
+        const irr::core::vector3df flat = f * cosf(a) + right * sinf(a);
+        const irr::core::vector3df d = flat * cosf(e) + up * sinf(e);
+        GL::QuadDesc q;
+        q.center = cam->viewAnchor() + d * (distance * k);
+        q.half_x = up.crossProduct(flat) * (half_w * k);
+        q.half_y = up * (half_h * k);
+        q.normal = -d;
+        q.color[3] = 0.4f;
+        q.depth_test = false;
+        GL::drawQuad(m, q);
+    };
+    mark(-30.0f, 0.0f, 2.0f, 0.075f, 0.005f);
+    mark(30.0f, 0.0f, 2.0f, 0.075f, 0.005f);
+    mark(0.0f, -32.0f, 1.2f, 0.008f, 0.008f);   // below the dashboard
+}   // drawReferenceMarks
 }   // anonymous namespace
 
 // ----------------------------------------------------------------------------
@@ -146,12 +188,14 @@ bool begin(Camera* camera, float)
     VRCamera::get()->update(dt, camera->getKart());
     VRAvatar::get()->update(dt, camera->getKart());
     VRWheel::get()->update(dt, camera->getKart());
+    VRAvatar::get()->pose(VRWheel::get()->getAngleDeg());
     updateMotion(dt, camera->getKart());
     return VRCamera::get()->isValid();
 }   // begin
 
 // ----------------------------------------------------------------------------
 bool isMenuVisible() { return UIQuad::isMenuVisible(); }
+bool reduceEffects() { return UserConfigParams::m_vr_shake_fx; }
 
 // ----------------------------------------------------------------------------
 bool captureHUD(Camera* camera, RaceGUIBase* gui, float dt)
@@ -255,6 +299,13 @@ void finishEye(int eye, unsigned scene_depth, unsigned scene_w,
         VRHud::get()->drawDashboard(m);
     if (VRDash::get())
         VRDash::get()->drawDock(m);      // frame of the docked menu screen
+    drawReferenceMarks(m);
+    if (VRCamera::get())
+    {
+        const float dark = VRCamera::get()->comfort().getBlink();
+        if (dark > 0.0f)        // everything, the cockpit included
+            GL::drawVignette(0.0f, 0.0f, -2.0f, -1.0f, dark);
+    }
     GL::logErrors("eye overlays");
     GL::restoreState();
     VRManager::get()->releaseEye(eye);

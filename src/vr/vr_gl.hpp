@@ -100,6 +100,15 @@ namespace GL
     void draw2D(const Vertex2D* vertices, unsigned count, unsigned texture,
                 const float rgba[4], bool silhouette = false);
 
+    /** A vertex in OpenXR local space (pointer beams and panels). */
+    struct XrVertex { float x, y, z, r, g, b, a, u, v; };
+    /** XR_BEAM: soft edges towards |u| = 1. XR_DOT: a smooth disc with a glow
+     *  in u,v -1..1. XR_IMAGE: `texture` as it is, opaque. */
+    enum XrShape { XR_FLAT = 0, XR_BEAM = 1, XR_DOT = 2, XR_IMAGE = 3 };
+    /** Blended with premultiplied alpha, without depth test. */
+    void drawXr(const float view_projection[16], const XrVertex* vertices,
+                unsigned count, unsigned texture, XrShape shape);
+
     /** Restores the GL state STK's renderer expects after our overlays. */
     void restoreState();
     void shutdown();

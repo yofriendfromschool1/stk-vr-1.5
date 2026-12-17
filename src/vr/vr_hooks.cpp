@@ -20,7 +20,11 @@
 #include "modes/world.hpp"
 #include "vr/vr_audio.hpp"
 #include "vr/vr_camera.hpp"
+#include "vr/vr_comfort.hpp"
 #include "vr/vr_input.hpp"
+#include "vr/vr_keyboard.hpp"
+#include "vr/vr_pointer.hpp"
+#include "vr/vr_wheel.hpp"
 #include "vr/vr_manager.hpp"
 #include "vr/vr_ui_quad.hpp"
 #include "graphics/irr_driver.hpp"
@@ -28,6 +32,11 @@
 #include "guiengine/widget.hpp"
 #include "utils/string_utils.hpp"
 
+#ifdef ANDROID
+#include "io/file_manager.hpp"
+#include <SDL_rwops.h>
+#include <cstdio>
+#endif
 #include <ICursorControl.h>
 #include <IrrlichtDevice.h>
 #include "utils/log.hpp"
@@ -64,9 +73,46 @@ static void migrateConfig()
     }
 }   // migrateConfig
 
+#ifdef ANDROID
+/** The APK's data is unpacked once per STK version, and the version stays 1.5:
+ *  an updated install would keep the old layout of the VR settings screen (and
+ *  show none of the new rows), so that one file is copied again. */
+static void refreshSettingsLayout()
+{
+    SDL_RWops* in = SDL_RWFromFile("data/gui/screens/vr_settings.stkgui", "rb");
+    if (!in)
+        return;
+    std::string text;
+    char buffer[4096];
+    size_t n;
+    while ((n = SDL_RWread(in, buffer, 1, sizeof(buffer))) > 0)
+        text.append(buffer, n);
+    SDL_RWclose(in);
+    const std::string path = file_manager->getAsset(FileManager::GUI_SCREEN,
+                                                    "vr_settings.stkgui");
+    FILE* out = text.empty() ? NULL : fopen(path.c_str(), "wb");
+    if (!out)
+    {
+        Log::warn("VR", "Could not update %s", path.c_str());
+        return;
+    }
+    fwrite(text.data(), 1, text.size(), out);
+    fclose(out);
+}   // refreshSettingsLayout
+#endif
+
+static bool s_debug = false;
+void setDebug(bool debug) { s_debug = debug; }
+bool isDebug() { return s_debug; }
+
 // ----------------------------------------------------------------------------
 bool init(bool force, bool simulate)
 {
+    // developer check of the steering wheel's return to centre
+    if (getenv("STK_VR_WHEEL_TEST"))
+        VRWheel::selfTest();
+    if (getenv("STK_VR_COMFORT_TEST"))
+        Comfort::selfTest();
     bool ok = false;
     if (simulate)
         ok = VRManager::createSim();
@@ -79,7 +125,12 @@ bool init(bool force, bool simulate)
     if (ok)
     {
         migrateConfig();
+#ifdef ANDROID
+        refreshSettingsLayout();
+#endif
         VRInput::create();
+        VRKeyboard::create();
+        VRPointer::create();
     }
     return ok;
 }   // init
@@ -94,6 +145,8 @@ void releaseAudio()
 void shutdown()
 {
     Audio::shutdown();
+    VRPointer::destroy();
+    VRKeyboard::destroy();
     VRInput::destroy();
     VRManager::destroy();
 }
@@ -196,6 +249,13 @@ void presentGUI()
 {
     UIQuad::present();
     VRManager* vr = VRManager::get();
+    if (vr && vr->isFrameActive())
+    {
+        if (VRKeyboard::get())
+            VRKeyboard::get()->render();
+        if (VRPointer::get())
+            VRPointer::get()->render();
+    }
     if (vr && vr->isSim())
     {
         const irr::core::dimension2du s = irr_driver->getActualScreenSize();

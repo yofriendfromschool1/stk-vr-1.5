@@ -23,6 +23,9 @@ namespace VR
 /** Bring up OpenXR (needs the GL context). `force` = --vr was given.
  *  Returns false when running flat (no runtime/headset/disabled). */
 bool init(bool force, bool simulate = false);
+/** --vr-debug: log wheel anchors and resets. */
+void setDebug(bool debug);
+bool isDebug();
 void shutdown();
 /** Releases VR's sounds; must run before STK destroys the audio context. */
 void releaseAudio();
@@ -38,6 +41,8 @@ void endFrame(bool gui_visible);
 void presentGUI();
 #else
 inline bool init(bool, bool = false) { return false; }
+inline void setDebug(bool) {}
+inline bool isDebug() { return false; }
 inline void shutdown() {}
 inline void releaseAudio() {}
 inline bool isActive() { return false; }

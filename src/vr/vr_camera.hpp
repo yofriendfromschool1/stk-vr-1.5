@@ -16,6 +16,7 @@
 
 #ifdef ENABLE_OPENXR
 
+#include "vr/vr_comfort.hpp"
 #include "vr/vr_manager.hpp"
 
 class AbstractKart;
@@ -80,6 +81,11 @@ private:
     bool m_anchor_overridden = false;
     irr::core::vector3df m_eye_override;
 
+    // Comfort options: the frame the eyes are placed in
+    Comfort m_comfort;
+    Comfort::View m_view;
+    irr::core::vector3df m_view_anchor;     // world
+
     // Look back detector
     float m_head_yaw_deg = 0.0f;
     bool m_looking_back = false;
@@ -120,6 +126,11 @@ public:
     const irr::core::vector3df& cockpitRight() const { return m_right; }
     const irr::core::vector3df& cockpitUp() const { return m_up; }
     const irr::core::vector3df& cockpitForward() const { return m_fwd; }
+    /** The eyes' own frame and anchor: the chassis unless a comfort option
+     *  is on. */
+    const Comfort::View& view() const { return m_view; }
+    const irr::core::vector3df& viewAnchor() const { return m_view_anchor; }
+    const Comfort& comfort() const { return m_comfort; }
     float getKartLength() const { return m_len; }
     float getKartWidth() const { return m_width; }
     float getKartHeight() const { return m_height; }

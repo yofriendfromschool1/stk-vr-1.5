@@ -7,118 +7,159 @@
 
         <div width="100%" height="91%" layout="horizontal-row" >
             <box proportion="1" height="100%" layout="vertical-row">
+                <label width="100%" height="8%" text_align="center" I18N="In the VR settings screen" text="Driving"/>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="World scale"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_world_scale" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Steering"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Steering"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_steering_mode" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Wheel sensitivity"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Sensitivity"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_wheel_sens" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Wheel deadzone"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Deadzone"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_wheel_dead" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Wheel full-lock angle"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Full lock"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_wheel_lock" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Haptics intensity"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Haptics"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_haptics" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Extra cabin jolt"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_bumps" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Look-back fire angle"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Rear fire angle"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_lookback_yaw" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Seat height offset"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Seat height"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_seat_height" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Recenter binding"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="World scale"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_world_scale" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Recenter"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_recenter" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Wind sound"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_wind" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
             </box>
-            <spacer width="2%" height="100%"/>
+            <spacer width="1%" height="100%"/>
             <box proportion="1" height="100%" layout="vertical-row">
+                <label width="100%" height="8%" text_align="center" I18N="In the VR settings screen" text="Comfort"/>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Rear-view mirror"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_mirror" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror quality"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_mirror_quality" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror update rate"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_mirror_rate" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror height"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_mirror_height" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror tilt"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_mirror_tilt" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Race HUD"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_hud_mode" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD scale"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_hud_scale" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD height"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_hud_height" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD distance"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_hud_distance" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD opacity"/>
-                    <spacer width="2%" height="100%"/>
-                    <spinner id="vr_hud_opacity" proportion="5" height="100%" min_value="0" max_value="1"/>
-                </div>
-                <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Comfort vignette"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Vignette"/>
                     <spacer width="2%" height="100%"/>
                     <spinner id="vr_vignette" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
                 <div width="100%" height="8%" layout="horizontal-row">
-                    <label proportion="5" height="100%" text_align="right" I18N="In the VR settings screen" text="Wind sound"/>
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Horizon lock"/>
                     <spacer width="2%" height="100%"/>
-                    <spinner id="vr_wind" proportion="5" height="100%" min_value="0" max_value="1"/>
+                    <spinner id="vr_horizon_lock" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Slope leveling"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_pitch_stab" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Bump damping"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_damping" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Crash blink"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_fade" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Calm spinouts"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_spin_limit" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="No boost blur"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_shake_fx" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Horizon marks"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_reference" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Cabin jolt"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_bumps" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+            </box>
+            <spacer width="1%" height="100%"/>
+            <box proportion="1" height="100%" layout="vertical-row">
+                <label width="100%" height="8%" text_align="center" I18N="In the VR settings screen" text="Mirror and HUD"/>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_mirror" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror quality"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_mirror_quality" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror rate"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_mirror_rate" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror height"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_mirror_height" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Mirror tilt"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_mirror_tilt" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="Race HUD"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_hud_mode" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD scale"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_hud_scale" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD height"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_hud_height" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD distance"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_hud_distance" proportion="5" height="100%" min_value="0" max_value="1"/>
+                </div>
+                <div width="100%" height="8%" layout="horizontal-row">
+                    <label proportion="6" height="100%" text_align="right" I18N="In the VR settings screen" text="HUD opacity"/>
+                    <spacer width="2%" height="100%"/>
+                    <spinner id="vr_hud_opacity" proportion="5" height="100%" min_value="0" max_value="1"/>
                 </div>
             </box>
         </div>
